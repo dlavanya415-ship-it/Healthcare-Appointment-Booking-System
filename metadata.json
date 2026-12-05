@@ -1,0 +1,6 @@
+{
+  "name": "Meridian Health — Appointment Booking",
+  "description": "Modern healthcare appointment booking portal for discovering board-certified physicians, scheduling in-clinic or telehealth visits, and managing clinic schedules.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
