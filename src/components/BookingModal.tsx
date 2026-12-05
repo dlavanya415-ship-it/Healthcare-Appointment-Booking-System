@@ -52,6 +52,7 @@ interface BookingModalProps {
   doctor: Doctor | null;
   preselectedSlot?: SlotOccurrence;
   preselectedMode?: ConsultationMode;
+  preselectedBranch?: ClinicBranch;
   rescheduleTarget?: Appointment | null;
   timezoneId: string;
   onUpdateTimezone: (tzId: string) => void;
@@ -104,6 +105,7 @@ export function BookingModal({
   doctor,
   preselectedSlot,
   preselectedMode,
+  preselectedBranch,
   rescheduleTarget,
   timezoneId,
   onUpdateTimezone,
@@ -183,7 +185,13 @@ export function BookingModal({
         ? preselectedMode
         : doctor.modes[0];
     setSelectedMode(defaultMode);
-    setSelectedBranch(doctor.branch);
+    const preferredBranch =
+      preselectedBranch &&
+      (preselectedBranch === doctor.branch ||
+        preselectedBranch === doctor.secondaryBranch)
+        ? preselectedBranch
+        : doctor.branch;
+    setSelectedBranch(preferredBranch);
 
     if (preselectedSlot) {
       setSelectedDate(preselectedSlot.date);
@@ -208,6 +216,7 @@ export function BookingModal({
     doctor,
     preselectedSlot,
     preselectedMode,
+    preselectedBranch,
     rescheduleTarget,
     days,
     getAllSlotsForDate,

@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import {
+  AlertCircle,
   Clock,
+  Crosshair,
   ExternalLink,
-  MapPin,
-  Minus,
+  Loader2,
   Navigation,
   Phone,
-  Plus,
-  RotateCcw,
+  Radio,
+  Search,
   Star,
   Video,
 } from 'lucide-react';
@@ -20,11 +23,14 @@ import type {
   UserLocation,
 } from '../types/healthcare';
 import {
+  calculateDistanceKm,
   formatDistanceLabel,
   formatReadableDate,
   formatSlotForTimezone,
+  getClinicOpenStatus,
   getDirectionsUrl,
 } from '../utils/dateUtils';
+import { forwardGeocodeQuery, reverseGeocodeCoords } from '../utils/geocoding';
 import { getBranchPinColor, SPECIALTY_THEMES } from '../utils/specialtyTheme';
 import { DoctorAvatar } from './DoctorAvatar';
 
@@ -32,8 +38,10 @@ interface ClinicMapViewProps {
   doctors: Doctor[];
   activeBranches: ClinicLocation[];
   userLocation: UserLocation;
+  radiusKm: number;
   timezoneId: string;
   showTimezoneConverted: boolean;
+  onUpdateLocation: (loc: UserLocation) => void;
   getDistanceToBranchKm: (branch: ClinicBranch) => number;
   getNextAvailableSlots: (
     doctorId: string,
@@ -43,68 +51,95 @@ interface ClinicMapViewProps {
   onOpenBooking: (
     doctor: Doctor,
     slot?: SlotOccurrence,
-    mode?: ConsultationMode
+    mode?: ConsultationMode,
+    branch?: ClinicBranch
   ) => void;
 }
 
-interface MapBounds {
-  minLat: number;
-  maxLat: number;
-  minLng: number;
-  maxLng: number;
+const PIN_HEX_COLORS = [
+  '#4F46E5', // Indigo
+  '#7C3AED', // Violet
+  '#059669', // Emerald
+  '#E11D48', // Rose
+  '#0284C7', // Sky
+  '#D97706', // Amber
+];
+
+function getPinHex(colorIndex?: number, name = ''): string {
+  if (typeof colorIndex === 'number' && colorIndex >= 0) {
+    return PIN_HEX_COLORS[colorIndex % PIN_HEX_COLORS.length];
+  }
+  let h = 0;
+  for (let i = 0; i < name.length; i++) {
+    h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return PIN_HEX_COLORS[h % PIN_HEX_COLORS.length];
 }
 
-function computeMapBounds(
-  branches: ClinicLocation[],
-  userLocation: UserLocation,
-  includeUser: boolean
-): MapBounds {
-  const points = includeUser
-    ? [
-        ...branches.map((b) => ({ lat: b.lat, lng: b.lng })),
-        { lat: userLocation.lat, lng: userLocation.lng },
-      ]
-    : branches.map((b) => ({ lat: b.lat, lng: b.lng }));
-
-  const lats = points.map((p) => p.lat);
-  const lngs = points.map((p) => p.lng);
-  const rawMinLat = Math.min(...lats);
-  const rawMaxLat = Math.max(...lats);
-  const rawMinLng = Math.min(...lngs);
-  const rawMaxLng = Math.max(...lngs);
-
-  const latSpan = Math.max(0.03, rawMaxLat - rawMinLat);
-  const lngSpan = Math.max(0.04, rawMaxLng - rawMinLng);
-
-  return {
-    minLat: rawMinLat - latSpan * 0.3,
-    maxLat: rawMaxLat + latSpan * 0.3,
-    minLng: rawMinLng - lngSpan * 0.25,
-    maxLng: rawMaxLng + lngSpan * 0.25,
-  };
+function buildUserDivIcon(label: string): L.DivIcon {
+  const safeShort = label.replace(/[<>&"']/g, '').slice(0, 26);
+  return L.divIcon({
+    className: 'leaflet-div-icon',
+    iconSize: [140, 44],
+    iconAnchor: [70, 22],
+    popupAnchor: [0, -18],
+    html: `
+      <div style="display:flex;flex-direction:column;align-items:center;pointer-events:auto;">
+        <div style="width:28px;height:28px;border-radius:9999px;background:rgba(79,70,229,0.22);display:flex;align-items:center;justify-content:center;border:1.5px solid rgba(79,70,229,0.5);">
+          <div style="width:13px;height:13px;border-radius:9999px;background:#4F46E5;border:2.5px solid #ffffff;box-shadow:0 2px 6px rgba(15,23,42,0.35);"></div>
+        </div>
+        <span style="margin-top:2px;padding:2px 8px;border-radius:9999px;background:#0F172A;color:#FFFFFF;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.25);">
+          You Are Here${safeShort ? ` · ${safeShort}` : ''}
+        </span>
+      </div>
+    `,
+  });
 }
 
-function projectToPercent(
-  lat: number,
-  lng: number,
-  bounds: MapBounds
-): { x: number; y: number } {
-  const rawX =
-    ((lng - bounds.minLng) / Math.max(0.001, bounds.maxLng - bounds.minLng)) * 100;
-  const rawY =
-    ((bounds.maxLat - lat) / Math.max(0.001, bounds.maxLat - bounds.minLat)) * 100;
-  return {
-    x: Math.max(10, Math.min(90, rawX)),
-    y: Math.max(14, Math.min(86, rawY)),
-  };
+function buildHospitalDivIcon(
+  shortName: string,
+  distanceKm: number,
+  hex: string,
+  isSelected: boolean
+): L.DivIcon {
+  const safeName = shortName.replace(/[<>&"']/g, '');
+  const distText = `${distanceKm.toFixed(1)} km`;
+  const bg = isSelected ? hex : '#FFFFFF';
+  const textColor = isSelected ? '#FFFFFF' : '#0F172A';
+  const subColor = isSelected ? 'rgba(255,255,255,0.9)' : '#475569';
+  const borderColor = isSelected ? '#FFFFFF' : hex;
+  const ringShadow = isSelected
+    ? `0 0 0 4px ${hex}40, 0 8px 18px rgba(15,23,42,0.25)`
+    : '0 4px 12px rgba(15,23,42,0.16)';
+
+  return L.divIcon({
+    className: 'leaflet-div-icon',
+    iconSize: [152, 42],
+    iconAnchor: [76, 38],
+    popupAnchor: [0, -34],
+    html: `
+      <div style="display:flex;flex-direction:column;align-items:center;cursor:pointer;">
+        <div style="background:${bg};color:${textColor};border:2px solid ${borderColor};border-radius:12px;padding:4px 9px;box-shadow:${ringShadow};display:flex;align-items:center;gap:6px;white-space:nowrap;transition:transform 150ms;">
+          <span style="width:9px;height:9px;border-radius:9999px;background:${isSelected ? '#FFFFFF' : hex};flex-shrink:0;"></span>
+          <div style="line-height:1.15;text-align:left;">
+            <div style="font-size:11px;font-weight:700;">${safeName}</div>
+            <div style="font-size:10px;font-weight:600;color:${subColor};font-variant-numeric:tabular-nums;">${distText}</div>
+          </div>
+        </div>
+        <div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:6px solid ${borderColor};margin-top:-1px;"></div>
+      </div>
+    `,
+  });
 }
 
 export function ClinicMapView({
   doctors,
   activeBranches,
   userLocation,
+  radiusKm,
   timezoneId,
   showTimezoneConverted,
+  onUpdateLocation,
   getDistanceToBranchKm,
   getNextAvailableSlots,
   onOpenBooking,
@@ -118,7 +153,28 @@ export function ClinicMapView({
   const [selectedBranchName, setSelectedBranchName] = useState<ClinicBranch>(
     sortedBranches[0]?.name ?? ''
   );
-  const [zoom, setZoom] = useState<number>(1);
+  const [isWatchingGps, setIsWatchingGps] = useState(false);
+  const [gpsStatusMsg, setGpsStatusMsg] = useState<string | null>(null);
+  const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
+  const [quickSearch, setQuickSearch] = useState('');
+  const [searchingFallback, setSearchingFallback] = useState(false);
+
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapInstanceRef = useRef<L.Map | null>(null);
+  const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const userMarkerRef = useRef<L.Marker | null>(null);
+  const branchMarkersRef = useRef<Record<string, L.Marker>>({});
+  const watchIdRef = useRef<number | null>(null);
+  const watchTimeoutRef = useRef<number | null>(null);
+  const lastGeocodedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const lastFittedViewKeyRef = useRef<string>('');
+
+  const onOpenBookingRef = useRef(onOpenBooking);
+  onOpenBookingRef.current = onOpenBooking;
+  const getNextSlotsRef = useRef(getNextAvailableSlots);
+  getNextSlotsRef.current = getNextAvailableSlots;
+  const onUpdateLocationRef = useRef(onUpdateLocation);
+  onUpdateLocationRef.current = onUpdateLocation;
 
   useEffect(() => {
     if (
@@ -145,384 +201,709 @@ export function ClinicMapView({
     [doctors, selectedBranch]
   );
 
-  const branchCenter = useMemo(() => {
-    if (activeBranches.length === 0) {
-      return { lat: userLocation.lat, lng: userLocation.lng };
-    }
-    return {
-      lat:
-        activeBranches.reduce((acc, b) => acc + b.lat, 0) / activeBranches.length,
-      lng:
-        activeBranches.reduce((acc, b) => acc + b.lng, 0) / activeBranches.length,
+  // Initialize Leaflet map once
+  useEffect(() => {
+    if (!mapContainerRef.current || mapInstanceRef.current) return;
+
+    const map = L.map(mapContainerRef.current, {
+      center: [userLocation.lat, userLocation.lng],
+      zoom: 12,
+      zoomControl: true,
+    });
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
+    }).addTo(map);
+
+    const group = L.layerGroup().addTo(map);
+    mapInstanceRef.current = map;
+    layerGroupRef.current = group;
+
+    const resizeTimer = window.setTimeout(() => {
+      map.invalidateSize();
+    }, 150);
+
+    return () => {
+      window.clearTimeout(resizeTimer);
+      map.remove();
+      mapInstanceRef.current = null;
+      layerGroupRef.current = null;
+      userMarkerRef.current = null;
+      branchMarkersRef.current = {};
     };
-  }, [activeBranches, userLocation.lat, userLocation.lng]);
+  }, []);
 
-  const isUserOutsideMetro =
-    Math.abs(userLocation.lat - branchCenter.lat) > 0.45 ||
-    Math.abs(userLocation.lng - branchCenter.lng) > 0.45;
+  // Stop live GPS watch on unmount
+  useEffect(() => {
+    return () => {
+      if (watchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      if (watchTimeoutRef.current !== null) {
+        window.clearTimeout(watchTimeoutRef.current);
+        watchTimeoutRef.current = null;
+      }
+    };
+  }, []);
 
-  const mapBounds = useMemo(
-    () => computeMapBounds(activeBranches, userLocation, !isUserOutsideMetro),
-    [activeBranches, userLocation, isUserOutsideMetro]
-  );
+  // Sync markers, radius circle, and interactive DOM popups
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const group = layerGroupRef.current;
+    if (!map || !group) return;
 
-  const userPoint = projectToPercent(userLocation.lat, userLocation.lng, mapBounds);
+    group.clearLayers();
+    branchMarkersRef.current = {};
 
-  if (!selectedBranch) {
-    return (
-      <div className="bg-white border border-indigo-100 rounded-2xl p-10 text-center space-y-2 shadow-sm">
-        <h2 className="font-display text-lg font-bold text-slate-900">
-          No clinic branches within your selected radius
-        </h2>
-        <p className="text-sm text-slate-600">
-          Increase the distance slider above (e.g., to 25 km or 50 km) to see local
-          clinics on the map.
-        </p>
-      </div>
-    );
-  }
+    // 1. Radius circle around current position
+    const radiusCircle = L.circle([userLocation.lat, userLocation.lng], {
+      radius: radiusKm * 1000,
+      color: '#4F46E5',
+      weight: 2,
+      dashArray: '6 6',
+      fillColor: '#0D9488',
+      fillOpacity: 0.08,
+    }).addTo(group);
+
+    // 2. "You Are Here" live marker
+    const userMarker = L.marker([userLocation.lat, userLocation.lng], {
+      icon: buildUserDivIcon(userLocation.areaCode),
+      zIndexOffset: 900,
+    }).addTo(group);
+
+    const userPopup = document.createElement('div');
+    userPopup.className = 'space-y-1 text-xs';
+    const userTitle = document.createElement('div');
+    userTitle.className = 'font-bold text-slate-900 text-sm';
+    userTitle.textContent = 'You Are Here';
+    const userLocLine = document.createElement('div');
+    userLocLine.className = 'text-slate-700 font-medium';
+    userLocLine.textContent = `${userLocation.label} (${userLocation.areaCode})`;
+    const userMetaLine = document.createElement('div');
+    userMetaLine.className = 'text-[11px] text-slate-500 tabular-nums';
+    userMetaLine.textContent = `${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)} · ${
+      isWatchingGps
+        ? 'Live GPS Watch Active'
+        : userLocation.source === 'gps'
+          ? 'GPS Coordinates'
+          : userLocation.source === 'demo'
+            ? 'Demo Location'
+            : 'Manual Search'
+    }`;
+    userPopup.append(userTitle, userLocLine, userMetaLine);
+    userMarker.bindPopup(userPopup);
+    userMarkerRef.current = userMarker;
+
+    // 3. Color-coded hospital/clinic pins with popups & Book Appointment action
+    activeBranches.forEach((branch) => {
+      const dist = getDistanceToBranchKm(branch.name);
+      const isSelected = selectedBranch?.name === branch.name;
+      const hex = getPinHex(branch.colorIndex, branch.name);
+      const openStatus = getClinicOpenStatus(branch.hours);
+      const docsAtBranch = doctors.filter(
+        (d) => d.branch === branch.name || d.secondaryBranch === branch.name
+      );
+
+      const marker = L.marker([branch.lat, branch.lng], {
+        icon: buildHospitalDivIcon(branch.shortName, dist, hex, isSelected),
+        zIndexOffset: isSelected ? 800 : 400,
+      }).addTo(group);
+
+      marker.on('click', () => {
+        setSelectedBranchName(branch.name);
+      });
+
+      // Build safe DOM popup with distance, open/24h status, doctor selector, and Book Appointment button
+      const popupEl = document.createElement('div');
+      popupEl.style.fontFamily = 'DM Sans, system-ui, sans-serif';
+      popupEl.style.minWidth = '240px';
+
+      const badgesRow = document.createElement('div');
+      badgesRow.style.display = 'flex';
+      badgesRow.style.flexWrap = 'wrap';
+      badgesRow.style.gap = '6px';
+      badgesRow.style.marginBottom = '6px';
+
+      const distBadge = document.createElement('span');
+      distBadge.textContent = `${dist.toFixed(1)} km away`;
+      distBadge.style.cssText =
+        'padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:700;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;';
+
+      const statusBadge = document.createElement('span');
+      statusBadge.textContent = openStatus.statusLabel;
+      statusBadge.style.cssText = openStatus.is24Hours
+        ? 'padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:700;background:#EEF2FF;color:#4338CA;border:1px solid #C7D2FE;'
+        : openStatus.isOpen
+          ? 'padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:700;background:#F0FDFA;color:#0F766E;border:1px solid #99F6E4;'
+          : 'padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:700;background:#FFF1F2;color:#BE123C;border:1px solid #FECDD3;';
+
+      badgesRow.append(distBadge, statusBadge);
+
+      const titleEl = document.createElement('div');
+      titleEl.textContent = branch.name;
+      titleEl.style.cssText =
+        'font-weight:700;font-size:13px;color:#0F172A;line-height:1.3;';
+
+      const addrEl = document.createElement('div');
+      addrEl.textContent = branch.address;
+      addrEl.style.cssText =
+        'font-size:11px;color:#475569;margin-top:3px;line-height:1.35;';
+
+      popupEl.append(badgesRow, titleEl, addrEl);
+
+      if (docsAtBranch.length > 0) {
+        const docBox = document.createElement('div');
+        docBox.style.cssText =
+          'margin-top:9px;padding-top:8px;border-top:1px solid #E2E8F0;';
+
+        let chosenDoc: Doctor = docsAtBranch[0];
+
+        if (docsAtBranch.length > 1) {
+          const labelEl = document.createElement('label');
+          labelEl.textContent = 'Select Doctor at Clinic';
+          labelEl.style.cssText =
+            'display:block;font-size:10px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;';
+
+          const selectEl = document.createElement('select');
+          selectEl.style.cssText =
+            'width:100%;height:30px;padding:0 8px;border-radius:8px;border:1px solid #CBD5E1;font-size:11px;font-weight:600;color:#0F172A;background:#F8FAFC;margin-bottom:8px;';
+
+          docsAtBranch.forEach((doc) => {
+            const opt = document.createElement('option');
+            opt.value = doc.id;
+            opt.textContent = `${doc.name} (${doc.specialty}) · $${doc.consultationFee}`;
+            selectEl.appendChild(opt);
+          });
+
+          selectEl.addEventListener('change', (e) => {
+            const targetId = (e.target as HTMLSelectElement).value;
+            const found = docsAtBranch.find((d) => d.id === targetId);
+            if (found) chosenDoc = found;
+          });
+
+          docBox.append(labelEl, selectEl);
+        } else {
+          const singleDocEl = document.createElement('div');
+          singleDocEl.textContent = `${chosenDoc.name} · ${chosenDoc.specialty} ($${chosenDoc.consultationFee})`;
+          singleDocEl.style.cssText =
+            'font-size:11px;font-weight:600;color:#1E293B;margin-bottom:8px;';
+          docBox.appendChild(singleDocEl);
+        }
+
+        const bookBtn = document.createElement('button');
+        bookBtn.type = 'button';
+        bookBtn.textContent = 'Book Appointment';
+        bookBtn.style.cssText = `width:100%;padding:8px 12px;border:none;border-radius:10px;background:${hex};color:#FFFFFF;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 2px 8px rgba(15,23,42,0.18);`;
+        bookBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          setSelectedBranchName(branch.name);
+          const nextSlot = getNextSlotsRef.current(chosenDoc.id, 1, 'In-Clinic')[0];
+          onOpenBookingRef.current(chosenDoc, nextSlot, 'In-Clinic', branch.name);
+        });
+
+        docBox.appendChild(bookBtn);
+        popupEl.appendChild(docBox);
+      } else {
+        const emptyEl = document.createElement('div');
+        emptyEl.textContent = 'No doctors match active filters here.';
+        emptyEl.style.cssText =
+          'margin-top:8px;padding-top:8px;border-top:1px solid #E2E8F0;font-size:11px;color:#64748B;';
+        popupEl.appendChild(emptyEl);
+      }
+
+      marker.bindPopup(popupEl, { maxWidth: 290 });
+      branchMarkersRef.current[branch.name] = marker;
+    });
+
+    // Fit map bounds when location or radius changes
+    const viewKey = `${userLocation.cityId}_${userLocation.lat.toFixed(3)}_${userLocation.lng.toFixed(3)}_${radiusKm}_${activeBranches.length}`;
+    if (lastFittedViewKeyRef.current !== viewKey) {
+      lastFittedViewKeyRef.current = viewKey;
+      const bounds = radiusCircle.getBounds();
+      activeBranches.forEach((b) => bounds.extend([b.lat, b.lng]));
+      map.fitBounds(bounds, { padding: [32, 32], maxZoom: 13 });
+    }
+  }, [
+    activeBranches,
+    doctors,
+    getDistanceToBranchKm,
+    isWatchingGps,
+    radiusKm,
+    selectedBranch?.name,
+    userLocation,
+  ]);
+
+  const stopLiveWatch = () => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    if (watchTimeoutRef.current !== null) {
+      window.clearTimeout(watchTimeoutRef.current);
+      watchTimeoutRef.current = null;
+    }
+    setIsWatchingGps(false);
+  };
+
+  const handleToggleLiveWatch = () => {
+    setGpsErrorMsg(null);
+    if (isWatchingGps) {
+      stopLiveWatch();
+      setGpsStatusMsg('Live GPS tracking paused.');
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsErrorMsg(
+        'Live GPS is unavailable in this browser preview — enter a city or PIN code below.'
+      );
+      return;
+    }
+
+    setIsWatchingGps(true);
+    setGpsStatusMsg('Listening for live GPS updates...');
+
+    let gotFirstFix = false;
+    watchTimeoutRef.current = window.setTimeout(() => {
+      if (!gotFirstFix) {
+        stopLiveWatch();
+        setGpsErrorMsg(
+          'Live GPS timed out or blocked by browser preview — using current city fallback. Search any city or PIN below.'
+        );
+      }
+    }, 8500);
+
+    try {
+      watchIdRef.current = navigator.geolocation.watchPosition(
+        async (pos) => {
+          gotFirstFix = true;
+          if (watchTimeoutRef.current !== null) {
+            window.clearTimeout(watchTimeoutRef.current);
+            watchTimeoutRef.current = null;
+          }
+
+          const lat = Number(pos.coords.latitude.toFixed(4));
+          const lng = Number(pos.coords.longitude.toFixed(4));
+
+          const prevGeo = lastGeocodedCoordsRef.current;
+          const movedFar =
+            !prevGeo || calculateDistanceKm(prevGeo.lat, prevGeo.lng, lat, lng) >= 0.4;
+
+          if (movedFar) {
+            lastGeocodedCoordsRef.current = { lat, lng };
+            const resolved = await reverseGeocodeCoords(lat, lng);
+            onUpdateLocationRef.current(resolved);
+            setGpsStatusMsg(`Live GPS active: ${resolved.label}`);
+          } else {
+            onUpdateLocationRef.current({
+              ...userLocation,
+              lat,
+              lng,
+              source: 'gps',
+            });
+          }
+        },
+        (err) => {
+          stopLiveWatch();
+          if (err.code === err.PERMISSION_DENIED) {
+            setGpsErrorMsg(
+              'GPS permission blocked or denied — using current fallback location. Search any city or PIN below.'
+            );
+          } else {
+            setGpsErrorMsg(
+              'Unable to track live GPS movement — use the city/PIN search below.'
+            );
+          }
+        },
+        {
+          enableHighAccuracy: false,
+          timeout: 8000,
+          maximumAge: 15000,
+        }
+      );
+    } catch {
+      stopLiveWatch();
+      setGpsErrorMsg(
+        'Live GPS blocked by browser preview — enter a city or PIN code below.'
+      );
+    }
+  };
+
+  const handleCenterOnLiveLocation = () => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    map.flyTo([userLocation.lat, userLocation.lng], Math.max(map.getZoom(), 13), {
+      duration: 0.6,
+    });
+    window.setTimeout(() => {
+      userMarkerRef.current?.openPopup();
+    }, 350);
+  };
+
+  const handleFocusBranchOnMap = (branch: ClinicLocation) => {
+    setSelectedBranchName(branch.name);
+    const map = mapInstanceRef.current;
+    const marker = branchMarkersRef.current[branch.name];
+    if (map) {
+      map.flyTo([branch.lat, branch.lng], Math.max(map.getZoom(), 13), {
+        duration: 0.45,
+      });
+    }
+    if (marker) {
+      window.setTimeout(() => marker.openPopup(), 250);
+    }
+  };
+
+  const handleQuickFallbackSearch = async () => {
+    const raw = quickSearch.trim();
+    if (!raw || searchingFallback) return;
+    setSearchingFallback(true);
+    setGpsErrorMsg(null);
+    try {
+      const resolved = await forwardGeocodeQuery(raw);
+      onUpdateLocation(resolved);
+      setGpsStatusMsg(`Map centered on ${resolved.label} (${resolved.areaCode}).`);
+      setQuickSearch('');
+    } finally {
+      setSearchingFallback(false);
+    }
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-      {/* Interactive Spatial Map Canvas */}
+      {/* Live Interactive Leaflet Map */}
       <div className="lg:col-span-7 bg-white border border-indigo-100 rounded-2xl shadow-md shadow-indigo-500/5 overflow-hidden flex flex-col">
-        <div className="px-5 py-3.5 border-b border-indigo-100 flex items-center justify-between gap-4 bg-gradient-to-r from-[#F5F7FF] to-[#F0FDFA]">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#F5F7FF] to-[#F0FDFA]">
           <div className="min-w-0">
             <h2 className="font-display text-sm font-bold text-slate-900 truncate">
-              Interactive Clinic Network Map
+              Live Hospital & Clinic Map (OpenStreetMap)
             </h2>
-            <p className="text-xs text-slate-600 truncate">
-              Origin: {userLocation.label} ({userLocation.areaCode}) · Click a color-coded
-              pin to view doctors
+            <p className="text-xs text-slate-600 truncate tabular-nums">
+              {userLocation.label} ({userLocation.areaCode}) · {radiusKm} km radius ·{' '}
+              {activeBranches.length}{' '}
+              {activeBranches.length === 1 ? 'clinic' : 'clinics'}
             </p>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() =>
-                setZoom((z) => Math.min(1.35, Number((z + 0.15).toFixed(2))))
-              }
-              aria-label="Zoom in map"
-              className="p-1.5 rounded-lg border border-indigo-100 bg-white text-slate-700 hover:bg-indigo-50"
+              onClick={handleToggleLiveWatch}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap ${
+                isWatchingGps
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+              }`}
             >
-              <Plus className="w-4 h-4" aria-hidden="true" />
+              <Radio className="w-3.5 h-3.5" aria-hidden="true" />
+              {isWatchingGps ? 'Live GPS On' : 'Live GPS Watch'}
             </button>
+
             <button
               type="button"
-              onClick={() =>
-                setZoom((z) => Math.max(0.85, Number((z - 0.15).toFixed(2))))
-              }
-              aria-label="Zoom out map"
-              className="p-1.5 rounded-lg border border-indigo-100 bg-white text-slate-700 hover:bg-indigo-50"
+              onClick={handleCenterOnLiveLocation}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-gradient-to-r from-indigo-600 to-teal-600 hover:from-indigo-700 hover:to-teal-700 rounded-xl shadow-xs whitespace-nowrap"
             >
-              <Minus className="w-4 h-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom(1)}
-              aria-label="Reset map zoom"
-              className="p-1.5 rounded-lg border border-indigo-100 bg-white text-slate-700 hover:bg-indigo-50"
-            >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
+              Center on My Live Location
             </button>
           </div>
         </div>
 
-        {/* Map Viewport */}
-        <div className="relative flex-1 min-h-[380px] sm:min-h-[440px] bg-indigo-50/40 overflow-hidden select-none">
+        {(gpsErrorMsg || gpsStatusMsg) && (
           <div
-            className="absolute inset-0 transition-transform duration-200 ease-out origin-center"
-            style={{ transform: `scale(${zoom})` }}
+            className={`px-4 py-2.5 border-b text-xs flex flex-wrap items-center justify-between gap-2 ${
+              gpsErrorMsg
+                ? 'bg-amber-50/90 border-amber-200 text-amber-950'
+                : 'bg-teal-50/80 border-teal-200 text-teal-900'
+            }`}
           >
-            <svg
-              viewBox="0 0 800 500"
-              preserveAspectRatio="none"
-              className="w-full h-full"
-              aria-hidden="true"
-            >
-              <rect width="800" height="500" fill="#F5F7FF" />
-              <path
-                d="M 0 0 L 800 0 L 800 130 C 710 108 615 86 490 88 C 350 90 190 66 0 92 Z"
-                fill="#CCFBF1"
-                opacity="0.7"
+            <span className="inline-flex items-center gap-1.5">
+              {gpsErrorMsg && (
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+              )}
+              <span>{gpsErrorMsg ?? gpsStatusMsg}</span>
+            </span>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={quickSearch}
+                onChange={(e) => setQuickSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleQuickFallbackSearch();
+                }}
+                placeholder="City or PIN fallback..."
+                aria-label="Manual city or PIN code search fallback"
+                className="h-7 w-40 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-600"
               />
-              <rect x="65" y="138" width="135" height="58" rx="14" fill="#DCFCE7" />
-              <rect x="585" y="340" width="150" height="52" rx="14" fill="#DCFCE7" />
-              <circle cx="420" cy="255" r="34" fill="#DCFCE7" opacity="0.85" />
-
-              <g stroke="#E0E7FF" strokeWidth="1.5">
-                {[90, 150, 210, 270, 330, 390, 450].map((y) => (
-                  <line key={`h-${y}`} x1="0" y1={y} x2="800" y2={y} />
-                ))}
-                {[100, 190, 280, 370, 460, 550, 640, 720].map((x) => (
-                  <line key={`v-${x}`} x1={x} y1="0" x2={x} y2="500" />
-                ))}
-              </g>
-
-              <g stroke="#C7D2FE" strokeWidth="3">
-                <line x1="0" y1="248" x2="800" y2="248" />
-                <line x1="395" y1="0" x2="395" y2="500" />
-                <line x1="180" y1="420" x2="680" y2="120" />
-              </g>
-
-              {!isUserOutsideMetro &&
-                activeBranches.map((branch) => {
-                  const pt = projectToPercent(branch.lat, branch.lng, mapBounds);
-                  const isSelected = branch.name === selectedBranch.name;
-                  return (
-                    <line
-                      key={`line-${branch.name}`}
-                      x1={(userPoint.x / 100) * 800}
-                      y1={(userPoint.y / 100) * 500}
-                      x2={(pt.x / 100) * 800}
-                      y2={(pt.y / 100) * 500}
-                      stroke={isSelected ? '#4F46E5' : '#94A3B8'}
-                      strokeWidth={isSelected ? '2.5' : '1.5'}
-                      strokeDasharray="6 5"
-                      opacity={isSelected ? 0.9 : 0.45}
-                    />
-                  );
-                })}
-            </svg>
-
-            {/* User Origin Pin */}
-            {!isUserOutsideMetro && (
-              <div
-                style={{ left: `${userPoint.x}%`, top: `${userPoint.y}%` }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 z-10 pointer-events-none flex flex-col items-center"
+              <button
+                type="button"
+                disabled={searchingFallback}
+                onClick={() => void handleQuickFallbackSearch()}
+                className="inline-flex items-center gap-1 h-7 px-2.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg"
               >
-                <div className="w-9 h-9 rounded-full bg-indigo-500/20 flex items-center justify-center">
-                  <div className="w-4 h-4 rounded-full bg-indigo-600 border-2 border-white shadow-md" />
-                </div>
-                <span className="mt-1 px-2.5 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-sm">
-                  You ({userLocation.areaCode})
-                </span>
-              </div>
-            )}
-
-            {/* Color-Coded Clinic Pins */}
-            {activeBranches.map((branch) => {
-              const pt = projectToPercent(branch.lat, branch.lng, mapBounds);
-              const isSelected = branch.name === selectedBranch.name;
-              const dist = getDistanceToBranchKm(branch.name);
-              const pinStyle = getBranchPinColor(branch.name, branch.colorIndex);
-              const count = doctors.filter(
-                (d) =>
-                  d.branch === branch.name || d.secondaryBranch === branch.name
-              ).length;
-
-              return (
-                <button
-                  key={branch.name}
-                  type="button"
-                  onClick={() => setSelectedBranchName(branch.name)}
-                  style={{ left: `${pt.x}%`, top: `${pt.y}%` }}
-                  aria-pressed={isSelected}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 focus-visible:outline-2 focus-visible:outline-indigo-600 rounded-2xl transition-all duration-150 ${
-                    isSelected ? 'scale-105 z-30' : 'hover:scale-105'
-                  }`}
-                >
-                  <div
-                    className={`px-3 py-2 rounded-2xl border shadow-md text-left transition-all ${
-                      isSelected
-                        ? `${pinStyle.bg} ${pinStyle.border} text-white ring-4 ${pinStyle.ring}`
-                        : 'bg-white border-indigo-100 text-slate-900 hover:border-indigo-300'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5 whitespace-nowrap">
-                      <MapPin
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          isSelected ? 'text-white' : 'text-indigo-600'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span className="font-display text-xs font-bold">
-                        {branch.shortName}
-                      </span>
-                    </div>
-                    <div
-                      className={`text-[11px] tabular-nums whitespace-nowrap mt-0.5 ${
-                        isSelected ? 'text-white/90' : 'text-slate-500'
-                      }`}
-                    >
-                      {formatDistanceLabel(dist)} · {count} docs
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {isUserOutsideMetro && (
-            <div className="absolute bottom-3 left-3 right-3 bg-white/95 border border-indigo-100 rounded-xl px-3.5 py-2 text-xs text-slate-700 shadow-sm">
-              Your coordinates are outside this metro hub. Distances shown reflect exact
-              kilometers from {userLocation.label}.
+                {searchingFallback ? (
+                  <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Search className="w-3 h-3" aria-hidden="true" />
+                )}
+                Go
+              </button>
             </div>
-          )}
+          </div>
+        )}
+
+        {/* Leaflet Map Container */}
+        <div className="relative flex-1 min-h-[420px] sm:min-h-[470px] bg-slate-100">
+          <div
+            ref={mapContainerRef}
+            className="w-full h-full min-h-[420px] sm:min-h-[470px]"
+            aria-label="Interactive OpenStreetMap clinic locator"
+          />
+
+          {/* Floating Center Button on Map Canvas */}
+          <button
+            type="button"
+            onClick={handleCenterOnLiveLocation}
+            title="Center on My Live Location"
+            aria-label="Center map on my live location"
+            className="absolute bottom-4 left-4 z-[400] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-900 bg-white/95 hover:bg-white border border-indigo-200 rounded-xl shadow-lg backdrop-blur-xs transition-colors"
+          >
+            <Crosshair className="w-4 h-4 text-indigo-600" aria-hidden="true" />
+            Center on Me
+          </button>
+
+          {/* Compact Map Legend */}
+          <div className="absolute top-3 right-3 z-[400] px-3 py-1.5 rounded-xl bg-white/95 border border-indigo-100 shadow-sm text-[11px] text-slate-700 flex items-center gap-3 backdrop-blur-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <span className="w-2.5 h-2.5 rounded-full bg-indigo-600" />
+              You
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <span className="w-2.5 h-2.5 rounded-full bg-teal-600" />
+              Clinics ({activeBranches.length})
+            </span>
+            <span className="tabular-nums text-slate-500">
+              {radiusKm} km ring
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Selected Clinic Quick-Book Popover Card */}
+      {/* Selected Clinic Quick-Book Sidebar */}
       <div className="lg:col-span-5 bg-white border border-indigo-100 rounded-2xl shadow-md shadow-indigo-500/5 p-5 sm:p-6 flex flex-col justify-between gap-5">
-        <div className="space-y-4">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {sortedBranches.map((branch) => {
-              const active = branch.name === selectedBranch.name;
-              const pinStyle = getBranchPinColor(branch.name, branch.colorIndex);
+        {!selectedBranch ? (
+          <div className="my-auto text-center py-10 space-y-2">
+            <h3 className="font-display text-base font-bold text-slate-900">
+              No clinics inside your {radiusKm} km radius
+            </h3>
+            <p className="text-xs text-slate-600">
+              Use the distance slider above or search another city/PIN to view nearby
+              hospitals.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {sortedBranches.map((branch) => {
+                const active = branch.name === selectedBranch.name;
+                const pinStyle = getBranchPinColor(branch.name, branch.colorIndex);
+                return (
+                  <button
+                    key={branch.id}
+                    type="button"
+                    onClick={() => handleFocusBranchOnMap(branch)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap shrink-0 transition-all ${
+                      active
+                        ? `${pinStyle.bg} text-white shadow-sm`
+                        : 'bg-slate-100 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700'
+                    }`}
+                  >
+                    {branch.shortName} ·{' '}
+                    {formatDistanceLabel(getDistanceToBranchKm(branch.name))}
+                  </button>
+                );
+              })}
+            </div>
+
+            {(() => {
+              const openStatus = getClinicOpenStatus(selectedBranch.hours);
               return (
-                <button
-                  key={branch.name}
-                  type="button"
-                  onClick={() => setSelectedBranchName(branch.name)}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap shrink-0 transition-all ${
-                    active
-                      ? `${pinStyle.bg} text-white shadow-sm`
-                      : 'bg-slate-100 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700'
-                  }`}
-                >
-                  {branch.shortName} · {formatDistanceLabel(getDistanceToBranchKm(branch.name))}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="pb-4 border-b border-indigo-50 space-y-2">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 tabular-nums">
-                  {formatDistanceLabel(getDistanceToBranchKm(selectedBranch.name))} ·{' '}
-                  {selectedBranch.neighborhood}
-                </span>
-                <h3 className="font-display text-lg font-bold text-slate-900 mt-1.5">
-                  {selectedBranch.name}
-                </h3>
-              </div>
-              <a
-                href={getDirectionsUrl(
-                  selectedBranch.address,
-                  selectedBranch.lat,
-                  selectedBranch.lng
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-xl whitespace-nowrap shrink-0 transition-colors"
-              >
-                <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
-                Directions
-                <ExternalLink className="w-3 h-3" aria-hidden="true" />
-              </a>
-            </div>
-
-            <p className="text-xs text-slate-600">{selectedBranch.address}</p>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-0.5">
-              <span className="inline-flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
-                {selectedBranch.hours}
-              </span>
-              <span className="inline-flex items-center gap-1 tabular-nums">
-                <Phone className="w-3.5 h-3.5 text-teal-600" aria-hidden="true" />
-                {selectedBranch.phone}
-              </span>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            <h4 className="font-display text-xs font-bold text-slate-500 uppercase tracking-wider">
-              Quick-Book at {selectedBranch.shortName}
-            </h4>
-
-            {branchDoctors.length === 0 ? (
-              <p className="text-sm text-slate-500 py-4">
-                No doctors match your active filters at this branch.
-              </p>
-            ) : (
-              <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
-                {branchDoctors.map((doc) => {
-                  const slots = getNextAvailableSlots(doc.id, 2);
-                  const theme = SPECIALTY_THEMES[doc.specialty];
-                  return (
-                    <div
-                      key={doc.id}
-                      className="p-3.5 rounded-2xl border border-indigo-100/80 bg-[#F5F7FF]/60 space-y-2.5"
+                <div className="pb-4 border-b border-indigo-50 space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 tabular-nums">
+                          {formatDistanceLabel(
+                            getDistanceToBranchKm(selectedBranch.name)
+                          )}{' '}
+                          · {selectedBranch.neighborhood}
+                        </span>
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                            openStatus.is24Hours
+                              ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              : openStatus.isOpen
+                                ? 'bg-teal-50 text-teal-700 border-teal-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}
+                        >
+                          {openStatus.statusLabel}
+                        </span>
+                      </div>
+                      <h3 className="font-display text-lg font-bold text-slate-900 mt-1.5">
+                        {selectedBranch.name}
+                      </h3>
+                    </div>
+                    <a
+                      href={getDirectionsUrl(
+                        selectedBranch.address,
+                        selectedBranch.lat,
+                        selectedBranch.lng
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-xl whitespace-nowrap shrink-0 transition-colors"
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <DoctorAvatar
-                            src={doc.photoUrl}
-                            name={doc.name}
-                            specialty={doc.specialty}
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <div className="font-display text-sm font-bold text-slate-900 truncate">
-                              {doc.name}
-                            </div>
-                            <div className="flex items-center gap-1.5 mt-0.5">
-                              <span
-                                className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${theme.badgeBg} ${theme.badgeText} ${theme.badgeBorder}`}
-                              >
-                                {doc.specialty}
-                              </span>
-                              <span className="text-xs font-semibold text-slate-700 tabular-nums">
-                                ${doc.consultationFee}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 text-[11px] text-slate-500 tabular-nums mt-1">
-                              <span className="inline-flex items-center gap-0.5 text-slate-800 font-semibold">
-                                <Star className="w-3 h-3 fill-amber-400 text-amber-400" aria-hidden="true" />
-                                {doc.rating.toFixed(1)}
-                              </span>
-                              {doc.modes.includes('Telehealth') && (
-                                <span className="inline-flex items-center gap-1 text-violet-700 font-medium">
-                                  <Video className="w-3 h-3" aria-hidden="true" />
-                                  Video ${doc.telehealthFee}
+                      <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
+                      Directions
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                  </div>
+
+                  <p className="text-xs text-slate-600">{selectedBranch.address}</p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-0.5">
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
+                      {selectedBranch.hours}
+                    </span>
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <Phone className="w-3.5 h-3.5 text-teal-600" aria-hidden="true" />
+                      {selectedBranch.phone}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="space-y-3">
+              <h4 className="font-display text-xs font-bold text-slate-500 uppercase tracking-wider">
+                Quick-Book at {selectedBranch.shortName}
+              </h4>
+
+              {branchDoctors.length === 0 ? (
+                <p className="text-sm text-slate-500 py-4">
+                  No doctors match your active filters at this branch.
+                </p>
+              ) : (
+                <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
+                  {branchDoctors.map((doc) => {
+                    const slots = getNextAvailableSlots(doc.id, 2);
+                    const theme = SPECIALTY_THEMES[doc.specialty];
+                    return (
+                      <div
+                        key={doc.id}
+                        className="p-3.5 rounded-2xl border border-indigo-100/80 bg-[#F5F7FF]/60 space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <DoctorAvatar
+                              src={doc.photoUrl}
+                              name={doc.name}
+                              specialty={doc.specialty}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-display text-sm font-bold text-slate-900 truncate">
+                                {doc.name}
+                              </div>
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${theme.badgeBg} ${theme.badgeText} ${theme.badgeBorder}`}
+                                >
+                                  {doc.specialty}
                                 </span>
-                              )}
+                                <span className="text-xs font-semibold text-slate-700 tabular-nums">
+                                  ${doc.consultationFee}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 text-[11px] text-slate-500 tabular-nums mt-1">
+                                <span className="inline-flex items-center gap-0.5 text-slate-800 font-semibold">
+                                  <Star
+                                    className="w-3 h-3 fill-amber-400 text-amber-400"
+                                    aria-hidden="true"
+                                  />
+                                  {doc.rating.toFixed(1)}
+                                </span>
+                                {doc.modes.includes('Telehealth') && (
+                                  <span className="inline-flex items-center gap-1 text-violet-700 font-medium">
+                                    <Video className="w-3 h-3" aria-hidden="true" />
+                                    Video ${doc.telehealthFee}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenBooking(
+                                doc,
+                                slots[0],
+                                'In-Clinic',
+                                selectedBranch.name
+                              )
+                            }
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-xl shadow-xs whitespace-nowrap shrink-0"
+                          >
+                            Quick Book
+                          </button>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => onOpenBooking(doc, slots[0], 'In-Clinic')}
-                          className="px-3 py-1.5 text-xs font-semibold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 rounded-xl shadow-xs whitespace-nowrap shrink-0"
-                        >
-                          Quick Book
-                        </button>
+                        {slots.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {slots.map((s) => {
+                              const tzFormatted = showTimezoneConverted
+                                ? formatSlotForTimezone(s.time, timezoneId)
+                                : null;
+                              return (
+                                <button
+                                  key={`${s.date}-${s.time}`}
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenBooking(
+                                      doc,
+                                      s,
+                                      'In-Clinic',
+                                      selectedBranch.name
+                                    )
+                                  }
+                                  className="px-2.5 py-1 text-[11px] font-semibold text-indigo-800 bg-white border border-indigo-100 hover:border-indigo-500 hover:bg-indigo-50 rounded-full tabular-nums transition-colors"
+                                >
+                                  {s.isToday
+                                    ? 'Today'
+                                    : formatReadableDate(s.date).split(',')[0]}{' '}
+                                  ·{' '}
+                                  {tzFormatted
+                                    ? `${tzFormatted.time} ${tzFormatted.shortCode}`
+                                    : s.time}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-
-                      {slots.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {slots.map((s) => {
-                            const tzFormatted = showTimezoneConverted
-                              ? formatSlotForTimezone(s.time, timezoneId)
-                              : null;
-                            return (
-                              <button
-                                key={`${s.date}-${s.time}`}
-                                type="button"
-                                onClick={() => onOpenBooking(doc, s, 'In-Clinic')}
-                                className="px-2.5 py-1 text-[11px] font-semibold text-indigo-800 bg-white border border-indigo-100 hover:border-indigo-500 hover:bg-indigo-50 rounded-full tabular-nums transition-colors"
-                              >
-                                {s.isToday
-                                  ? 'Today'
-                                  : formatReadableDate(s.date).split(',')[0]}{' '}
-                                ·{' '}
-                                {tzFormatted
-                                  ? `${tzFormatted.time} ${tzFormatted.shortCode}`
-                                  : s.time}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

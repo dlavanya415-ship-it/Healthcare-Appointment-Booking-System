@@ -21,6 +21,33 @@
   }
 }
 
+/* Leaflet + Tailwind v4 compatibility & popup polish */
+.leaflet-container {
+  font-family: var(--font-sans);
+  z-index: 0;
+}
+
+.leaflet-tile {
+  max-width: none !important;
+}
+
+.leaflet-div-icon {
+  background: transparent;
+  border: none;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 16px;
+  padding: 2px;
+  box-shadow: 0 12px 28px -6px rgba(15, 23, 42, 0.22);
+  border: 1px solid #e0e7ff;
+}
+
+.leaflet-popup-content {
+  margin: 12px 14px;
+  min-width: 245px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

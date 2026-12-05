@@ -29,6 +29,9 @@ export default function App() {
   const [preselectedMode, setPreselectedMode] = useState<
     ConsultationMode | undefined
   >(undefined);
+  const [preselectedBranch, setPreselectedBranch] = useState<
+    ClinicBranch | undefined
+  >(undefined);
   const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(
     null
   );
@@ -53,12 +56,14 @@ export default function App() {
   const handleOpenBooking = (
     doctor: Doctor,
     slot?: SlotOccurrence,
-    mode?: ConsultationMode
+    mode?: ConsultationMode,
+    branch?: ClinicBranch
   ) => {
     setRescheduleTarget(null);
     setModalDoctor(doctor);
     setPreselectedSlot(slot);
     setPreselectedMode(mode);
+    setPreselectedBranch(branch);
     setModalOpen(true);
   };
 
@@ -69,6 +74,7 @@ export default function App() {
     setModalDoctor(doc);
     setPreselectedSlot(undefined);
     setPreselectedMode(undefined);
+    setPreselectedBranch(undefined);
     setModalOpen(true);
   };
 
@@ -217,6 +223,7 @@ export default function App() {
         doctor={modalDoctor}
         preselectedSlot={preselectedSlot}
         preselectedMode={preselectedMode}
+        preselectedBranch={preselectedBranch}
         rescheduleTarget={rescheduleTarget}
         timezoneId={store.timezoneId}
         onUpdateTimezone={store.setTimezoneId}

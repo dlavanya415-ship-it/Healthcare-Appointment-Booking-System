@@ -62,7 +62,8 @@ interface DoctorDiscoveryViewProps {
   onOpenBooking: (
     doctor: Doctor,
     preselectedSlot?: SlotOccurrence,
-    preselectedMode?: ConsultationMode
+    preselectedMode?: ConsultationMode,
+    preselectedBranch?: ClinicBranch
   ) => void;
   getNextAvailableSlots: (
     doctorId: string,
@@ -982,8 +983,10 @@ export function DoctorDiscoveryView({
             branchesWithinRadius.length > 0 ? branchesWithinRadius : activeBranches
           }
           userLocation={userLocation}
+          radiusKm={radiusKm}
           timezoneId={timezoneId}
           showTimezoneConverted={false}
+          onUpdateLocation={onUpdateLocation}
           getDistanceToBranchKm={getDistanceToBranchKm}
           getNextAvailableSlots={(docId, limit) =>
             getNextAvailableSlots(docId, limit, requiredMode)

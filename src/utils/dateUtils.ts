@@ -282,3 +282,75 @@ export function downloadICSReminder(params: {
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+export interface ClinicOpenStatus {
+  isOpen: boolean;
+  is24Hours: boolean;
+  statusLabel: string;
+}
+
+export function getClinicOpenStatus(hours: string): ClinicOpenStatus {
+  const lower = hours.toLowerCase();
+  if (lower.includes('24 hours') || lower.includes('24/7')) {
+    return {
+      isOpen: true,
+      is24Hours: true,
+      statusLabel: 'Open 24 Hours',
+    };
+  }
+
+  const timeMatches = hours.match(/(\d{1,2}:\d{2}\s*(?:AM|PM))/gi);
+  if (timeMatches && timeMatches.length >= 2) {
+    const parseMins = (str: string): number => {
+      const m = str.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+      if (!m) return 0;
+      let h = Number(m[1]);
+      const min = Number(m[2]);
+      const p = m[3].toUpperCase();
+      if (p === 'PM' && h !== 12) h += 12;
+      if (p === 'AM' && h === 12) h = 0;
+      return h * 60 + min;
+    };
+
+    const openMins = parseMins(timeMatches[0]);
+    const closeMins = parseMins(timeMatches[1]);
+    const now = new Date();
+    const day = now.getDay(); // 0 = Sun
+    const nowMins = now.getHours() * 60 + now.getMinutes();
+
+    const closedSunday = lower.includes('mon–sat') && day === 0;
+    const closedWeekend = lower.includes('mon–fri') && (day === 0 || day === 6);
+
+    if (closedSunday || closedWeekend) {
+      return {
+        isOpen: false,
+        is24Hours: false,
+        statusLabel: `Closed today · Opens ${timeMatches[0]}`,
+      };
+    }
+
+    if (nowMins >= openMins && nowMins < closeMins) {
+      return {
+        isOpen: true,
+        is24Hours: false,
+        statusLabel: `Open Now · Closes ${timeMatches[1]}`,
+      };
+    }
+
+    return {
+      isOpen: false,
+      is24Hours: false,
+      statusLabel:
+        nowMins < openMins
+          ? `Closed · Opens ${timeMatches[0]}`
+          : `Closed · Opens ${timeMatches[0]} tomorrow`,
+    };
+  }
+
+  return {
+    isOpen: true,
+    is24Hours: false,
+    statusLabel: hours,
+  };
+}
+
