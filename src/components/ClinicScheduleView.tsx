@@ -89,6 +89,9 @@ export function ClinicScheduleView({
   const [selectedDate, setSelectedDate] = useState<string>(getTodayISO());
   const [selectedBranch, setSelectedBranch] = useState<ClinicBranch | 'All'>('All');
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>('All');
+  const [tableStatusFilter, setTableStatusFilter] = useState<
+    AppointmentStatus | 'All'
+  >('All');
   const [newSlotInputs, setNewSlotInputs] = useState<Record<string, string>>({});
   const [slotErrors, setSlotErrors] = useState<Record<string, string>>({});
 
@@ -102,38 +105,58 @@ export function ClinicScheduleView({
     }
   }, [activeBranches, selectedBranch]);
 
+  const selectedBranchId = useMemo(
+    () => activeBranches.find((b) => b.name === selectedBranch)?.id,
+    [activeBranches, selectedBranch]
+  );
+
   const visibleDoctors = useMemo(() => {
     return doctors.filter((doc) => {
       if (
         selectedBranch !== 'All' &&
-        doc.branch !== selectedBranch &&
-        doc.secondaryBranch !== selectedBranch
+        doc.hospitalId !== selectedBranchId &&
+        doc.branch !== selectedBranch
       ) {
         return false;
       }
       if (selectedDoctorId !== 'All' && doc.id !== selectedDoctorId) return false;
       return true;
     });
-  }, [doctors, selectedBranch, selectedDoctorId]);
+  }, [doctors, selectedBranch, selectedBranchId, selectedDoctorId]);
 
-  const dailySummary = useMemo(() => {
-    const dayAppointments = appointments.filter(
-      (a) =>
-        a.date === selectedDate &&
-        visibleDoctors.some((d) => d.id === a.doctorId)
-    );
-    const activeBookings = dayAppointments.filter((a) => a.status !== 'Cancelled');
-    const inClinicCount = activeBookings.filter((a) => a.mode === 'In-Clinic').length;
-    const telehealthCount = activeBookings.filter((a) => a.mode === 'Telehealth').length;
-    const completed = dayAppointments.filter((a) => a.status === 'Completed').length;
+  const doctorById = useMemo(
+    () => new Map(doctors.map((d) => [d.id, d])),
+    [doctors]
+  );
 
+  const kpiSummary = useMemo(() => {
+    const scoped = appointments.filter((a) => {
+      if (selectedBranch !== 'All' && a.branch !== selectedBranch) return false;
+      if (selectedDoctorId !== 'All' && a.doctorId !== selectedDoctorId) return false;
+      return true;
+    });
+    const activeBookings = scoped.filter((a) => a.status !== 'Cancelled');
     return {
-      totalBookings: activeBookings.length,
-      inClinicCount,
-      telehealthCount,
-      completed,
+      totalBookings: scoped.length,
+      inClinicCount: activeBookings.filter((a) => a.mode === 'In-Clinic').length,
+      telehealthCount: activeBookings.filter((a) => a.mode === 'Telehealth').length,
+      completed: scoped.filter((a) => a.status === 'Completed').length,
     };
-  }, [appointments, selectedDate, visibleDoctors]);
+  }, [appointments, selectedBranch, selectedDoctorId]);
+
+  const managementAppointments = useMemo(() => {
+    return appointments
+      .filter((a) => {
+        if (selectedBranch !== 'All' && a.branch !== selectedBranch) return false;
+        if (selectedDoctorId !== 'All' && a.doctorId !== selectedDoctorId) return false;
+        if (tableStatusFilter !== 'All' && a.status !== tableStatusFilter) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.date !== b.date) return b.date.localeCompare(a.date);
+        return a.time.localeCompare(b.time);
+      });
+  }, [appointments, selectedBranch, selectedDoctorId, tableStatusFilter]);
 
   const handleAddSlotSubmit = (doctorId: string) => {
     const raw = newSlotInputs[doctorId] ?? '';
@@ -187,13 +210,13 @@ export function ClinicScheduleView({
           </div>
         </div>
 
-        {/* Colorful Daily Stats Cards */}
+        {/* Colorful KPI Summary Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
           <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50 to-indigo-100/50 border border-indigo-200 flex items-center justify-between">
             <div>
               <div className="text-xs font-semibold text-indigo-800">Total Bookings</div>
               <div className="font-display text-2xl font-extrabold text-indigo-950 mt-1">
-                {dailySummary.totalBookings}
+                {kpiSummary.totalBookings}
               </div>
             </div>
             <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
@@ -203,9 +226,9 @@ export function ClinicScheduleView({
 
           <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-50 to-teal-100/50 border border-teal-200 flex items-center justify-between">
             <div>
-              <div className="text-xs font-semibold text-teal-800">In-Clinic Visits</div>
+              <div className="text-xs font-semibold text-teal-800">In-Clinic</div>
               <div className="font-display text-2xl font-extrabold text-teal-950 mt-1">
-                {dailySummary.inClinicCount}
+                {kpiSummary.inClinicCount}
               </div>
             </div>
             <div className="w-10 h-10 rounded-xl bg-teal-600 text-white flex items-center justify-center shadow-xs">
@@ -216,10 +239,10 @@ export function ClinicScheduleView({
           <div className="p-4 rounded-2xl bg-gradient-to-br from-violet-50 to-purple-100/50 border border-violet-200 flex items-center justify-between">
             <div>
               <div className="text-xs font-semibold text-violet-800">
-                Video Telehealth
+                Video Consults
               </div>
               <div className="font-display text-2xl font-extrabold text-violet-950 mt-1">
-                {dailySummary.telehealthCount}
+                {kpiSummary.telehealthCount}
               </div>
             </div>
             <div className="w-10 h-10 rounded-xl bg-violet-600 text-white flex items-center justify-center shadow-xs">
@@ -229,9 +252,9 @@ export function ClinicScheduleView({
 
           <div className="p-4 rounded-2xl bg-gradient-to-br from-sky-50 to-cyan-100/50 border border-sky-200 flex items-center justify-between">
             <div>
-              <div className="text-xs font-semibold text-sky-800">Completed Visits</div>
+              <div className="text-xs font-semibold text-sky-800">Completed</div>
               <div className="font-display text-2xl font-extrabold text-sky-950 mt-1">
-                {dailySummary.completed}
+                {kpiSummary.completed}
               </div>
             </div>
             <div className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center shadow-xs">
@@ -239,6 +262,157 @@ export function ClinicScheduleView({
             </div>
           </div>
         </div>
+      </section>
+
+      {/* Interactive Appointment Management Table */}
+      <section className="bg-white border border-indigo-100 rounded-2xl overflow-hidden shadow-sm shadow-indigo-500/5">
+        <div className="px-5 sm:px-6 py-4 border-b border-indigo-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gradient-to-r from-[#F5F7FF] to-white">
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900">
+              Appointment Management Queue ({managementAppointments.length})
+            </h2>
+            <p className="text-xs text-slate-600">
+              Mark patient visits Completed or Cancelled in real time across clinics and telehealth.
+            </p>
+          </div>
+          <div
+            role="group"
+            aria-label="Filter appointment management table by status"
+            className="inline-flex items-center p-1 bg-slate-100 rounded-xl gap-1 self-start sm:self-auto"
+          >
+            {(['All', 'Upcoming', 'Completed', 'Cancelled'] as const).map((status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setTableStatusFilter(status)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
+                  tableStatusFilter === status
+                    ? 'bg-white text-indigo-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {status}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {managementAppointments.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500">
+            No appointments match the selected filter.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <th className="py-3 px-4">Ref / Token</th>
+                  <th className="py-3 px-4">Patient</th>
+                  <th className="py-3 px-4">Doctor & Hospital</th>
+                  <th className="py-3 px-4">Schedule</th>
+                  <th className="py-3 px-4">Mode</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Staff Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                {managementAppointments.map((apt) => {
+                  const doc = doctorById.get(apt.doctorId);
+                  return (
+                    <tr key={apt.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3 px-4 whitespace-nowrap tabular-nums">
+                        <div className="font-mono font-bold text-indigo-800 text-xs">
+                          {apt.referenceId}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500">
+                          Token {apt.tokenNumber}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-900">{apt.patientName}</div>
+                        <div className="text-xs text-slate-500 truncate max-w-[200px]">
+                          {apt.reason}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-900">
+                          {doc?.name ?? 'Assigned Specialist'}
+                        </div>
+                        <div className="text-xs text-slate-500">{apt.branch}</div>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap tabular-nums">
+                        <div className="font-medium text-slate-900">
+                          {formatReadableDate(apt.date)}
+                        </div>
+                        <div className="font-mono text-xs text-slate-500">{apt.time}</div>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                            apt.mode === 'Telehealth'
+                              ? 'bg-violet-50 text-violet-700 border-violet-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          {apt.mode === 'Telehealth' ? (
+                            <Video className="w-3 h-3" aria-hidden="true" />
+                          ) : (
+                            <Building2 className="w-3 h-3" aria-hidden="true" />
+                          )}
+                          {apt.mode}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                            apt.status === 'Upcoming'
+                              ? 'bg-sky-50 text-sky-700 border-sky-200'
+                              : apt.status === 'Completed'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}
+                        >
+                          {apt.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          {apt.status === 'Upcoming' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onUpdateStatus(apt.id, 'Completed')}
+                                className="px-2.5 py-1 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors"
+                              >
+                                Complete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onUpdateStatus(apt.id, 'Cancelled')}
+                                className="px-2.5 py-1 text-xs font-semibold text-rose-700 bg-white border border-rose-200 hover:bg-rose-50 rounded-lg transition-colors"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          )}
+                          {(apt.status === 'Completed' || apt.status === 'Cancelled') && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateStatus(apt.id, 'Upcoming')}
+                              className="px-2.5 py-1 text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+                            >
+                              Reopen
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* Schedule Filters */}
@@ -307,6 +481,7 @@ export function ClinicScheduleView({
               .filter(
                 (d) =>
                   selectedBranch === 'All' ||
+                  (selectedBranchId && d.hospitalIds.includes(selectedBranchId)) ||
                   d.branch === selectedBranch ||
                   d.secondaryBranch === selectedBranch
               )

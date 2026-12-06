@@ -30,10 +30,16 @@ import {
   getUpcomingDays,
   sortTimeSlots,
 } from '../utils/dateUtils';
+import { requestLiveBrowserLocation } from '../utils/geocoding';
 
-const STORAGE_KEY = 'meridian_health_store_v4';
+const STORAGE_KEY = 'mediconnect_store_v1';
 
 export type SlotModeCapability = 'Both' | 'In-Clinic' | 'Telehealth';
+
+export interface GeoNoticeState {
+  type: 'success' | 'fallback';
+  message: string;
+}
 
 interface PersistedState {
   appointments: Appointment[];
@@ -45,6 +51,33 @@ interface PersistedState {
   timezoneId: string;
   customDoctorSnapshots: Record<string, Doctor>;
   customBranchSnapshots: Record<string, ClinicLocation>;
+}
+
+function normalizeDoctorSnapshot(doc: Doctor): Doctor {
+  const primaryBranchMatch = ALL_PRESET_BRANCHES.find(
+    (b) => b.name === doc.branch
+  );
+  const fallbackHospitalId =
+    doc.hospitalId ||
+    primaryBranchMatch?.id ||
+    `branch-${doc.branch.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+
+  return {
+    ...doc,
+    hospitalId: fallbackHospitalId,
+    hospitalIds: [fallbackHospitalId],
+    secondaryBranch: undefined,
+    focusAreas:
+      Array.isArray(doc.focusAreas) && doc.focusAreas.length > 0
+        ? doc.focusAreas
+        : [doc.specialty, 'Preventive Care', 'Diagnostic Review'],
+    careStyle:
+      doc.careStyle ||
+      'Provides unhurried, collaborative consultations focused on clear explanations and practical follow-up plans.',
+    consultationHours:
+      doc.consultationHours ||
+      'Mon–Sat · 9:00 AM – 5:00 PM',
+  };
 }
 
 function slotKey(doctorId: string, date: string): string {
@@ -61,6 +94,12 @@ function loadInitialState(): PersistedState {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
       if (Array.isArray(parsed.appointments)) {
+        const rawSnapshots = parsed.customDoctorSnapshots ?? {};
+        const normalizedSnapshots: Record<string, Doctor> = {};
+        for (const [id, doc] of Object.entries(rawSnapshots)) {
+          if (doc) normalizedSnapshots[id] = normalizeDoctorSnapshot(doc);
+        }
+
         return {
           appointments: parsed.appointments,
           blockedSlots: parsed.blockedSlots ?? {},
@@ -71,11 +110,11 @@ function loadInitialState(): PersistedState {
               ? parsed.userLocation
               : DEFAULT_USER_LOCATION,
           radiusKm:
-            typeof parsed.radiusKm === 'number' && parsed.radiusKm >= 5
+            typeof parsed.radiusKm === 'number' && parsed.radiusKm >= 2
               ? parsed.radiusKm
-              : 25,
+              : 10,
           timezoneId: parsed.timezoneId ?? detectDefaultTimezoneId(),
-          customDoctorSnapshots: parsed.customDoctorSnapshots ?? {},
+          customDoctorSnapshots: normalizedSnapshots,
           customBranchSnapshots: parsed.customBranchSnapshots ?? {},
         };
       }
@@ -89,7 +128,7 @@ function loadInitialState(): PersistedState {
     customSlots: {},
     slotModeOverrides: {},
     userLocation: DEFAULT_USER_LOCATION,
-    radiusKm: 25,
+    radiusKm: 10,
     timezoneId: detectDefaultTimezoneId(),
     customDoctorSnapshots: {},
     customBranchSnapshots: {},
@@ -98,6 +137,10 @@ function loadInitialState(): PersistedState {
 
 export function useHealthcareStore() {
   const [state, setState] = useState<PersistedState>(() => loadInitialState());
+  const [initialGeoLoading, setInitialGeoLoading] = useState(false);
+  const [initialGeoNotice, setInitialGeoNotice] = useState<GeoNoticeState | null>(
+    null
+  );
 
   useEffect(() => {
     try {
@@ -106,6 +149,74 @@ export function useHealthcareStore() {
       // Ignore storage quota errors
     }
   }, [state]);
+
+  // On initial mount, automatically detect live GPS location if location is enabled or not manually overridden
+  useEffect(() => {
+    let cancelled = false;
+    const initialSource = state.userLocation.source;
+    if (initialSource === 'manual') return;
+
+    const runAutoDetect = async () => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        if (!cancelled) {
+          setInitialGeoNotice({
+            type: 'fallback',
+            message:
+              'Browser geolocation is unavailable in this preview — showing default location. Enter your city, area, or PIN code or choose a city below.',
+          });
+        }
+        return;
+      }
+
+      try {
+        if (navigator.permissions?.query) {
+          const perm = await navigator.permissions.query({
+            name: 'geolocation' as PermissionName,
+          });
+          if (perm.state === 'denied') {
+            if (!cancelled) {
+              setInitialGeoNotice({
+                type: 'fallback',
+                message:
+                  'Location permission denied or blocked in preview — showing default location. Enter your city, area, or PIN code or select a city below.',
+              });
+            }
+            return;
+          }
+        }
+      } catch {
+        // Proceed to requestLiveBrowserLocation when Permissions API is unsupported
+      }
+
+      if (!cancelled) setInitialGeoLoading(true);
+      const result = await requestLiveBrowserLocation();
+      if (cancelled) return;
+      setInitialGeoLoading(false);
+
+      if (result.ok) {
+        setState((prev) =>
+          prev.userLocation.source === 'manual'
+            ? prev
+            : { ...prev, userLocation: result.location }
+        );
+        setInitialGeoNotice({
+          type: 'success',
+          message: `Detected: ${result.location.label} — distances and nearby clinics updated.`,
+        });
+      } else {
+        setInitialGeoNotice({
+          type: 'fallback',
+          message: result.reason,
+        });
+      }
+    };
+
+    void runAutoDetect();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const localNetwork = useMemo<{
     branches: ClinicLocation[];
@@ -130,6 +241,17 @@ export function useHealthcareStore() {
         localBranches.find((b) => b.name === branchName) ??
         ALL_PRESET_BRANCHES.find((b) => b.name === branchName) ??
         state.customBranchSnapshots[branchName]
+      );
+    },
+    [localBranches, state.customBranchSnapshots]
+  );
+
+  const getBranchById = useCallback(
+    (hospitalId: string): ClinicLocation | undefined => {
+      return (
+        localBranches.find((b) => b.id === hospitalId) ??
+        ALL_PRESET_BRANCHES.find((b) => b.id === hospitalId) ??
+        Object.values(state.customBranchSnapshots).find((b) => b.id === hospitalId)
       );
     },
     [localBranches, state.customBranchSnapshots]
@@ -198,7 +320,7 @@ export function useHealthcareStore() {
   const setRadiusKm = useCallback((radiusKm: number) => {
     setState((prev) => ({
       ...prev,
-      radiusKm: Math.max(5, Math.min(50, radiusKm)),
+      radiusKm: Math.max(2, Math.min(50, radiusKm)),
     }));
   }, []);
 
@@ -594,7 +716,7 @@ export function useHealthcareStore() {
       customSlots: {},
       slotModeOverrides: {},
       userLocation: DEFAULT_USER_LOCATION,
-      radiusKm: 25,
+      radiusKm: 10,
       timezoneId: detectDefaultTimezoneId(),
       customDoctorSnapshots: {},
       customBranchSnapshots: {},
@@ -609,6 +731,8 @@ export function useHealthcareStore() {
     branchesWithinRadius,
     appointments: state.appointments,
     userLocation: state.userLocation,
+    initialGeoLoading,
+    initialGeoNotice,
     radiusKm: state.radiusKm,
     timezoneId: state.timezoneId,
     setUserLocation,
@@ -616,6 +740,7 @@ export function useHealthcareStore() {
     setTimezoneId,
     getDoctorById,
     getBranchInfo,
+    getBranchById,
     getDistanceToBranchKm,
     getAllSlotsForDate,
     isSlotBlocked,

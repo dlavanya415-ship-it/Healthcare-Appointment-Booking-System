@@ -29,12 +29,12 @@ export const PORTRAIT_MALE = [
 
 export const PRESET_LOCATIONS: UserLocation[] = [
   {
-    label: 'Hyderabad · Banjara Hills',
+    label: 'Yousufguda / Ameerpet, Hyderabad',
     cityName: 'Hyderabad',
-    areaCode: '500034',
+    areaCode: '500045',
     cityId: 'hyderabad',
-    lat: 17.4156,
-    lng: 78.4347,
+    lat: 17.4352,
+    lng: 78.4357,
     source: 'demo',
   },
   {
@@ -130,13 +130,30 @@ const SLOT_TEMPLATES: string[][] = [
   ['09:30 AM', '10:45 AM', '01:00 PM', '02:15 PM', '03:30 PM', '05:00 PM'],
 ];
 
+const SLOT_HOUR_WINDOWS: string[] = [
+  'Mon–Sat · 9:00 AM – 4:45 PM',
+  'Mon–Sat · 8:30 AM – 5:00 PM',
+  'Mon–Sat · 8:45 AM – 4:15 PM',
+  'Mon–Sat · 9:15 AM – 5:15 PM',
+  'Mon–Sat · 9:30 AM – 5:30 PM',
+];
+
 function makeCityDoc(
   params: Omit<
     Doctor,
-    'weeklySchedule' | 'baseSlots' | 'acceptingNewPatients' | 'telehealthNationwide'
+    | 'weeklySchedule'
+    | 'baseSlots'
+    | 'acceptingNewPatients'
+    | 'telehealthNationwide'
+    | 'consultationHours'
+    | 'hospitalId'
+    | 'hospitalIds'
   > & {
+    hospitalId?: string;
+    hospitalIds?: string[];
     slotIndex?: number;
     telehealthNationwide?: boolean;
+    consultationHours?: string;
   }
 ): Doctor {
   const modes: ConsultationMode[] = params.modes;
@@ -147,93 +164,112 @@ function makeCityDoc(
       ]
     : [{ days: 'Mon–Sat', location: params.branch, mode: 'In-Clinic' as const }];
 
+  const idx = (params.slotIndex ?? 0) % SLOT_TEMPLATES.length;
+  const modeSuffix =
+    modes.includes('In-Clinic') && modes.includes('Telehealth')
+      ? ' (In-Clinic & Video)'
+      : modes.includes('Telehealth')
+        ? ' (Video Consults)'
+        : ' (In-Clinic Only)';
+
+  const fallbackHospitalId =
+    params.hospitalId ??
+    `hosp-${params.branch.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const fallbackHospitalIds =
+    params.hospitalIds && params.hospitalIds.length > 0
+      ? params.hospitalIds
+      : [fallbackHospitalId];
+
   return {
     ...params,
+    hospitalId: fallbackHospitalId,
+    hospitalIds: fallbackHospitalIds,
+    consultationHours: params.consultationHours ?? `${SLOT_HOUR_WINDOWS[idx]}${modeSuffix}`,
     telehealthNationwide: params.telehealthNationwide ?? modes.includes('Telehealth'),
     weeklySchedule,
-    baseSlots: SLOT_TEMPLATES[(params.slotIndex ?? 0) % SLOT_TEMPLATES.length],
+    baseSlots: SLOT_TEMPLATES[idx],
     acceptingNewPatients: true,
   };
 }
 
-export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData> = {
+const RAW_CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData> = {
   hyderabad: {
     cityId: 'hyderabad',
     cityName: 'Hyderabad',
     branches: [
       {
-        id: 'hyd-care-banjara',
-        name: 'CARE Hospitals · Banjara Hills',
-        shortName: 'CARE Banjara Hills',
-        address: 'Road No. 1, Banjara Hills, Hyderabad 500034',
-        neighborhood: 'Banjara Hills',
+        id: 'hyd-raja-hospital',
+        name: 'Raja Hospital',
+        shortName: 'Raja Hospital',
+        address: 'Yousufguda Main Rd, Sri Krishna Nagar, Yousufguda, Hyderabad 500045',
+        neighborhood: 'Yousufguda',
         cityName: 'Hyderabad',
-        pinCode: '500034',
-        lat: 17.4126,
-        lng: 78.4452,
-        hours: 'Mon–Sat · 7:30 AM – 8:30 PM',
-        phone: '+91 40 6165 6565',
-        departments: ['Cardiology', 'General Medicine', 'Psychiatry'],
+        pinCode: '500045',
+        lat: 17.4335,
+        lng: 78.431,
+        hours: 'Open 24 Hours · 24/7 Emergency & OPD',
+        phone: '+91 40 2374 5100',
+        departments: ['General Medicine', 'Cardiology', 'Pediatrics'],
         colorIndex: 0,
       },
       {
-        id: 'hyd-apollo-jubilee',
-        name: 'Apollo Health City · Jubilee Hills',
-        shortName: 'Apollo Jubilee Hills',
-        address: 'Film Nagar, Jubilee Hills, Hyderabad 500033',
-        neighborhood: 'Jubilee Hills',
+        id: 'hyd-aster-prime',
+        name: 'Aster Prime Hospital',
+        shortName: 'Aster Prime',
+        address: 'Plot 2, Satyam Theatre Rd, Ameerpet, Hyderabad 500038',
+        neighborhood: 'Ameerpet',
         cityName: 'Hyderabad',
-        pinCode: '500033',
-        lat: 17.416,
-        lng: 78.4124,
-        hours: 'Open 24 Hours · Emergency & OPD',
-        phone: '+91 40 2360 7777',
-        departments: ['Cardiology', 'Orthopedics', 'Dermatology'],
+        pinCode: '500038',
+        lat: 17.4375,
+        lng: 78.4482,
+        hours: 'Open 24 Hours · 24/7 Emergency & OPD',
+        phone: '+91 40 4959 4959',
+        departments: ['Cardiology', 'Orthopedics', 'Psychiatry'],
         colorIndex: 1,
       },
       {
-        id: 'hyd-kims-kondapur',
-        name: 'KIMS Hospitals · Kondapur',
-        shortName: 'KIMS Kondapur',
-        address: '1-112/86, Gachibowli–Miyapur Rd, Kondapur, Hyderabad 500084',
-        neighborhood: 'Kondapur / HITEC',
+        id: 'hyd-raghava-multispeciality',
+        name: 'Raghava Multi Speciality Hospital',
+        shortName: 'Raghava Hospital',
+        address: 'SR Nagar Main Rd, Sanjeeva Reddy Nagar, Hyderabad 500038',
+        neighborhood: 'SR Nagar',
         cityName: 'Hyderabad',
-        pinCode: '500084',
-        lat: 17.4622,
-        lng: 78.3568,
-        hours: 'Mon–Sat · 8:00 AM – 8:00 PM',
-        phone: '+91 40 6750 5050',
-        departments: ['Orthopedics', 'General Medicine', 'Dermatology'],
+        pinCode: '500038',
+        lat: 17.4452,
+        lng: 78.4438,
+        hours: 'Mon–Sat · 8:00 AM – 8:30 PM',
+        phone: '+91 40 2370 8844',
+        departments: ['Pediatrics', 'Dermatology', 'General Medicine'],
         colorIndex: 2,
       },
       {
-        id: 'hyd-rainbow-madhapur',
-        name: 'Rainbow Children’s Clinic · Madhapur',
-        shortName: 'Rainbow Madhapur',
-        address: '100 Feet Road, Ayyappa Society, Madhapur, Hyderabad 500081',
-        neighborhood: 'Madhapur',
+        id: 'hyd-medi-star',
+        name: 'Medi Star Hospitals',
+        shortName: 'Medi Star',
+        address: 'Panjagutta Cross Rd, Somajiguda, Hyderabad 500082',
+        neighborhood: 'Panjagutta',
         cityName: 'Hyderabad',
-        pinCode: '500081',
-        lat: 17.4483,
-        lng: 78.3915,
-        hours: 'Mon–Sat · 8:30 AM – 7:30 PM',
-        phone: '+91 40 4455 5555',
-        departments: ['Pediatrics', 'Psychiatry'],
+        pinCode: '500082',
+        lat: 17.4225,
+        lng: 78.459,
+        hours: 'Open 24 Hours · 24/7 Emergency & OPD',
+        phone: '+91 40 6610 2424',
+        departments: ['Cardiology', 'Orthopedics', 'General Medicine'],
         colorIndex: 3,
       },
       {
-        id: 'hyd-yashoda-somajiguda',
-        name: 'Yashoda Specialty Center · Somajiguda',
-        shortName: 'Yashoda Somajiguda',
-        address: 'Raj Bhavan Rd, Somajiguda, Hyderabad 500082',
-        neighborhood: 'Somajiguda',
+        id: 'hyd-magnaid',
+        name: 'MagnAid Hospitals',
+        shortName: 'MagnAid Hospitals',
+        address: 'Road No. 36, Madhapur–Jubilee Hills Rd, Hyderabad 500081',
+        neighborhood: 'Jubilee Hills / Madhapur',
         cityName: 'Hyderabad',
-        pinCode: '500082',
-        lat: 17.4239,
-        lng: 78.4581,
-        hours: 'Mon–Sat · 7:30 AM – 8:00 PM',
-        phone: '+91 40 4567 4567',
-        departments: ['Cardiology', 'General Medicine', 'Orthopedics'],
+        pinCode: '500081',
+        lat: 17.4395,
+        lng: 78.381,
+        hours: 'Mon–Sun · 8:00 AM – 9:00 PM',
+        phone: '+91 40 4852 9900',
+        departments: ['Dermatology', 'Psychiatry', 'Orthopedics'],
         colorIndex: 4,
       },
     ],
@@ -243,9 +279,10 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         name: 'Dr. Ananya Rao',
         credentials: 'MD, DM (Cardiology)',
         specialty: 'Cardiology',
-        branch: 'CARE Hospitals · Banjara Hills',
-        secondaryBranch: 'Apollo Health City · Jubilee Hills',
-        branchAddress: 'Road No. 1, Banjara Hills, Hyderabad',
+        hospitalId: 'hyd-aster-prime',
+        hospitalIds: ['hyd-aster-prime'],
+        branch: 'Aster Prime Hospital',
+        branchAddress: 'Plot 2, Satyam Theatre Rd, Ameerpet, Hyderabad',
         cityName: 'Hyderabad',
         experienceYears: 14,
         rating: 4.9,
@@ -254,7 +291,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 110,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[0],
-        bio: 'Senior interventional and preventive cardiologist managing hypertension, lipid disorders, and echocardiography diagnostics.',
+        bio: 'Treats adult and senior patients with resistant hypertension, coronary artery risk, lipid disorders, and valve conditions using non-invasive 2D echocardiography. Combines structured lifestyle modification with precision cardiovascular therapy and long-term preventive follow-up.',
+        focusAreas: ['Hypertension', '2D Echocardiography', 'Lipid Disorders', 'Preventive Cardiology'],
+        careStyle: 'Walks patients step by step through ECGs and cholesterol targets so every medication choice feels clear and collaborative.',
         education: 'NIMS Hyderabad · AIIMS Fellowship',
         languages: ['English', 'Telugu', 'Hindi'],
         slotIndex: 0,
@@ -264,9 +303,10 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         name: 'Dr. Siddharth Reddy',
         credentials: 'MS (Ortho), FASM',
         specialty: 'Orthopedics',
-        branch: 'Apollo Health City · Jubilee Hills',
-        secondaryBranch: 'KIMS Hospitals · Kondapur',
-        branchAddress: 'Film Nagar, Jubilee Hills, Hyderabad',
+        hospitalId: 'hyd-aster-prime',
+        hospitalIds: ['hyd-aster-prime'],
+        branch: 'Aster Prime Hospital',
+        branchAddress: 'Plot 2, Satyam Theatre Rd, Ameerpet, Hyderabad',
         cityName: 'Hyderabad',
         experienceYears: 12,
         rating: 4.8,
@@ -275,7 +315,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 115,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[0],
-        bio: 'Sports injury, ACL reconstruction, and joint preservation specialist treating athletic and spine conditions.',
+        bio: 'Specializes in ACL reconstruction, meniscus tears, rotator cuff injuries, and early knee osteoarthritis for athletes and active adults. Prioritizes joint preservation and targeted physiotherapy protocols before recommending minimally invasive arthroscopy.',
+        focusAreas: ['ACL & Meniscus Tears', 'Sports Injuries', 'Joint Preservation', 'Shoulder Impingement'],
+        careStyle: 'Reviews MRI scans together on screen and sets realistic weekly recovery milestones with your physiotherapist.',
         education: 'Osmania Medical College, Hyderabad',
         languages: ['English', 'Telugu', 'Hindi'],
         slotIndex: 1,
@@ -285,8 +327,10 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         name: 'Dr. Meghana Choudhary',
         credentials: 'MD (Pediatrics), IAP',
         specialty: 'Pediatrics',
-        branch: 'Rainbow Children’s Clinic · Madhapur',
-        branchAddress: '100 Feet Road, Madhapur, Hyderabad',
+        hospitalId: 'hyd-raja-hospital',
+        hospitalIds: ['hyd-raja-hospital'],
+        branch: 'Raja Hospital',
+        branchAddress: 'Yousufguda Main Rd, Yousufguda, Hyderabad',
         cityName: 'Hyderabad',
         experienceYears: 10,
         rating: 5.0,
@@ -295,7 +339,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 85,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[1],
-        bio: 'Pediatrician focused on newborn nutrition, childhood immunizations, respiratory care, and developmental milestones.',
+        bio: 'Cares for newborns, toddlers, and school-aged children covering routine immunizations, infant nutrition, recurrent wheezing, and developmental tracking. Supports anxious first-time parents with same-day fever triage and clear home-care guidance.',
+        focusAreas: ['Newborn Nutrition', 'Childhood Vaccinations', 'Pediatric Asthma', 'Growth Milestones'],
+        careStyle: 'Gentle, playful examinations that put children at ease while giving parents practical written action plans.',
         education: 'Christian Medical College, Vellore',
         languages: ['English', 'Telugu', 'Hindi'],
         slotIndex: 2,
@@ -305,9 +351,10 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         name: 'Dr. Vikramaditya Nair',
         credentials: 'MD (General Medicine)',
         specialty: 'General Medicine',
-        branch: 'Yashoda Specialty Center · Somajiguda',
-        secondaryBranch: 'CARE Hospitals · Banjara Hills',
-        branchAddress: 'Raj Bhavan Rd, Somajiguda, Hyderabad',
+        hospitalId: 'hyd-raja-hospital',
+        hospitalIds: ['hyd-raja-hospital'],
+        branch: 'Raja Hospital',
+        branchAddress: 'Yousufguda Main Rd, Yousufguda, Hyderabad',
         cityName: 'Hyderabad',
         experienceYears: 16,
         rating: 4.8,
@@ -316,7 +363,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 75,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[1],
-        bio: 'Internal medicine consultant guiding diabetes care, thyroid balance, fever evaluations, and preventive annual panels.',
+        bio: 'Manages complex Type 2 diabetes, thyroid disorders, prolonged fevers, and multi-system chronic illnesses in adults. Performs comprehensive annual metabolic reviews and coordinates preventive screenings tailored to family risk factors.',
+        focusAreas: ['Diabetes & HbA1c Control', 'Thyroid Balance', 'Fever Diagnostics', 'Preventive Panels'],
+        careStyle: 'Methodical, evidence-led consultations that simplify multi-drug regimens and focus on sustainable habits.',
         education: 'JIPMER Puducherry',
         languages: ['English', 'Hindi', 'Malayalam', 'Telugu'],
         slotIndex: 3,
@@ -326,9 +375,10 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         name: 'Dr. Kavya Deshpande',
         credentials: 'MD (DVL), IADVL',
         specialty: 'Dermatology',
-        branch: 'KIMS Hospitals · Kondapur',
-        secondaryBranch: 'Apollo Health City · Jubilee Hills',
-        branchAddress: 'Kondapur Main Rd, Hyderabad',
+        hospitalId: 'hyd-raghava-multispeciality',
+        hospitalIds: ['hyd-raghava-multispeciality'],
+        branch: 'Raghava Multi Speciality Hospital',
+        branchAddress: 'SR Nagar Main Rd, Hyderabad',
         cityName: 'Hyderabad',
         experienceYears: 9,
         rating: 4.9,
@@ -337,7 +387,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 95,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[2],
-        bio: 'Clinical and cosmetic dermatologist treating eczema, acne scarring, hair loss disorders, and autoimmune skin conditions.',
+        bio: 'Treats stubborn cystic acne, atopic eczema, vitiligo, hair thinning, and pigmentary disorders across teen and adult skin types. Combines dermoscopy diagnostics with customized medical topicals and minimal-downtime aesthetic procedures.',
+        focusAreas: ['Acne & Scarring', 'Eczema & Psoriasis', 'Hair Loss Therapy', 'Pigmentation Care'],
+        careStyle: 'Builds honest, affordable skincare routines free of unnecessary products, with clear timelines for visible healing.',
         education: 'KEM Hospital, Mumbai',
         languages: ['English', 'Marathi', 'Hindi', 'Telugu'],
         slotIndex: 4,
@@ -347,9 +399,10 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         name: 'Dr. Farhan Qureshi',
         credentials: 'MD (Psychiatry)',
         specialty: 'Psychiatry',
-        branch: 'CARE Hospitals · Banjara Hills',
-        secondaryBranch: 'Rainbow Children’s Clinic · Madhapur',
-        branchAddress: 'Road No. 1, Banjara Hills, Hyderabad',
+        hospitalId: 'hyd-magnaid',
+        hospitalIds: ['hyd-magnaid'],
+        branch: 'MagnAid Hospitals',
+        branchAddress: 'Road No. 36, Madhapur–Jubilee Hills Rd, Hyderabad',
         cityName: 'Hyderabad',
         experienceYears: 11,
         rating: 4.9,
@@ -358,7 +411,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 125,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[2],
-        bio: 'Compassionate psychiatrist specializing in stress burnout, anxiety disorders, sleep therapy, and adult ADHD care.',
+        bio: 'Supports working professionals, students, and adults navigating generalized anxiety, burnout, chronic insomnia, depression, and adult ADHD. Integrates cognitive behavioral strategies with thoughtful, closely monitored pharmacotherapy.',
+        focusAreas: ['Anxiety & Panic Care', 'Work Burnout', 'Adult ADHD', 'Sleep Disorders'],
+        careStyle: 'Judgment-free, confidential listening that respects patient pacing and avoids rushed medication escalations.',
         education: 'NIMHANS Bengaluru',
         languages: ['English', 'Urdu', 'Hindi', 'Telugu'],
         slotIndex: 0,
@@ -368,8 +423,10 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         name: 'Dr. Harish Kulkarni',
         credentials: 'MD, DM (Cardiology)',
         specialty: 'Cardiology',
-        branch: 'Yashoda Specialty Center · Somajiguda',
-        branchAddress: 'Raj Bhavan Rd, Somajiguda, Hyderabad',
+        hospitalId: 'hyd-medi-star',
+        hospitalIds: ['hyd-medi-star'],
+        branch: 'Medi Star Hospitals',
+        branchAddress: 'Panjagutta Cross Rd, Somajiguda, Hyderabad',
         cityName: 'Hyderabad',
         experienceYears: 18,
         rating: 4.8,
@@ -378,7 +435,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 145,
         modes: ['In-Clinic'],
         photoUrl: '',
-        bio: 'Senior cardiologist specializing in arrhythmia monitoring, lipid optimization, and cardiac stress diagnostics.',
+        bio: 'Evaluates palpitations, atrial arrhythmias, chest discomfort, and post-angioplasty recovery with Holter monitoring and treadmill stress testing. Over 18 years of tertiary cardiac practice guiding high-risk patients toward stable long-term heart function.',
+        focusAreas: ['Arrhythmia & Holter', 'Treadmill Stress Test', 'Post-Stent Care', 'Lipid Optimization'],
+        careStyle: 'Calm, thorough clinical evaluations backed by hands-on physical exams and immediate in-clinic diagnostics.',
         education: 'Gandhi Medical College, Hyderabad',
         languages: ['English', 'Telugu', 'Kannada'],
         slotIndex: 2,
@@ -388,8 +447,10 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         name: 'Dr. Swathi Menon',
         credentials: 'MD (General Medicine)',
         specialty: 'General Medicine',
-        branch: 'KIMS Hospitals · Kondapur',
-        branchAddress: 'Kondapur Main Rd, Hyderabad',
+        hospitalId: 'hyd-medi-star',
+        hospitalIds: ['hyd-medi-star'],
+        branch: 'Medi Star Hospitals',
+        branchAddress: 'Panjagutta Cross Rd, Somajiguda, Hyderabad',
         cityName: 'Hyderabad',
         experienceYears: 8,
         rating: 4.7,
@@ -398,7 +459,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 70,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[3],
-        bio: 'Primary care specialist focusing on metabolic wellness, respiratory infections, and corporate preventive screenings.',
+        bio: 'Guides young adults and families with seasonal respiratory infections, PCOS-related insulin resistance, vitamin deficiencies, and executive health checks. Provides clear, actionable nutrition and follow-up testing plans.',
+        focusAreas: ['Metabolic Wellness', 'Respiratory Infections', 'Women’s Primary Care', 'Executive Screenings'],
+        careStyle: 'Approachable and detail-oriented, answering every lab question clearly during clinic and video follow-ups.',
         education: 'Amrita Institute of Medical Sciences',
         languages: ['English', 'Hindi', 'Malayalam'],
         slotIndex: 1,
@@ -503,7 +566,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 120,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[1],
-        bio: 'Preventive cardiologist focusing on hypertension, lipid clinic protocols, and treadmill stress assessment.',
+        bio: 'Treats adult patients with early-onset hypertension, elevated triglycerides, chest pain workups, and family heart risk using stress ECG and lipid clinics. Trained at Jayadeva Institute with 15 years guiding preventive cardiac care.',
+        focusAreas: ['Hypertension Clinic', 'Lipid Protocols', 'Treadmill Stress ECG', 'Preventive Cardiology'],
+        careStyle: 'Data-driven yet warm, tracking home BP trends between visits to fine-tune doses gently.',
         education: 'Bangalore Medical College · Jayadeva Institute',
         languages: ['English', 'Kannada', 'Hindi'],
         slotIndex: 0,
@@ -524,7 +589,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 105,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[2],
-        bio: 'Dermatologist specializing in atopic dermatitis, scalp disorders, pigmentation care, and teledermatology.',
+        bio: 'Diagnoses and treats atopic dermatitis, chronic urticaria, scalp alopecia, melasma, and adult hormonal acne across all skin tones. Uses high-resolution dermoscopy and teledermatology follow-ups for rapid flare relief.',
+        focusAreas: ['Atopic Dermatitis', 'Scalp & Hair Care', 'Melasma & Pigment', 'Adult Acne'],
+        careStyle: 'Empathetic listener who writes clear morning and night topical schedules without guesswork.',
         education: 'St. John’s Medical College, Bengaluru',
         languages: ['English', 'Tamil', 'Kannada', 'Hindi'],
         slotIndex: 1,
@@ -545,7 +612,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 120,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[0],
-        bio: 'Joint preservation, runner’s knee therapy, and ergonomic spine care specialist serving East Bengaluru.',
+        bio: 'Treats runner’s knee, desk-related cervical spondylosis, lumbar disc pain, and ligament sprains across East Bengaluru professionals. Blends ergonomic coaching and guided rehab with arthroscopic care when truly indicated.',
+        focusAreas: ['Runner’s Knee', 'Cervical & Lumbar Spine', 'Ligament Sprains', 'Joint Preservation'],
+        careStyle: 'Practical and rehab-first, focusing on posture mechanics and strength drills that prevent repeat injury.',
         education: 'Kasturba Medical College, Manipal',
         languages: ['English', 'Kannada', 'Hindi'],
         slotIndex: 2,
@@ -566,7 +635,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 85,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[1],
-        bio: 'Child wellness & vaccination specialist supporting infant nutrition, allergy management, and adolescent health.',
+        bio: 'Partners with families from newborn discharge through adolescence on immunization schedules, picky-eater nutrition, allergic rhinitis, and viral illness recovery. Known for reassuring evening video check-ins.',
+        focusAreas: ['Infant Feeding & Growth', 'Immunization Schedules', 'Childhood Allergies', 'Adolescent Health'],
+        careStyle: 'Patient, parent-friendly guidance with realistic nutrition charts and clear red-flag signs for fevers.',
         education: 'MS Ramaiah Medical College, Bengaluru',
         languages: ['English', 'Kannada', 'Tulu', 'Hindi'],
         slotIndex: 3,
@@ -587,7 +658,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 135,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[2],
-        bio: 'Evidence-based psychiatric care for anxiety, mood balance, workplace stress, and sleep architecture.',
+        bio: 'Provides confidential care for panic attacks, depressive episodes, tech-industry burnout, OCD, and chronic sleep architecture issues. NIMHANS-trained psychiatrist combining structured psychotherapy with targeted medication.',
+        focusAreas: ['Mood & Depression', 'Workplace Burnout', 'Sleep Architecture', 'OCD & Panic Care'],
+        careStyle: 'Structured, respectful sessions centered on patient agency, steady progress, and stigma-free care.',
         education: 'NIMHANS Bengaluru',
         languages: ['English', 'Hindi', 'Kannada'],
         slotIndex: 4,
@@ -608,7 +681,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 75,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[0],
-        bio: 'Comprehensive primary care for metabolic syndromes, thyroid care, respiratory allergies, and preventive checkups.',
+        bio: 'Treats adult metabolic syndrome, fatty liver, hypothyroidism, Bengaluru seasonal allergies, and acute infections. Helps patients decode annual blood panels and establish sustainable preventive routines.',
+        focusAreas: ['Metabolic Syndrome', 'Thyroid & Fatigue', 'Allergic Rhinitis', 'Preventive Checkups'],
+        careStyle: 'Clear communicator who connects lab trends directly to practical diet, sleep, and activity shifts.',
         education: 'JSS Medical College, Mysuru',
         languages: ['English', 'Kannada', 'Hindi'],
         slotIndex: 0,
@@ -628,7 +703,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 90,
         modes: ['In-Clinic'],
         photoUrl: '',
-        bio: 'Family physician delivering chronic disease continuity, travel vaccinations, and acute diagnostic care.',
+        bio: 'Delivers continuous family primary care for diabetes, hypertension, travel vaccinations, and acute diagnostic workups in Whitefield. Coordinates multi-specialty referrals smoothly for older adults.',
+        focusAreas: ['Chronic Care Continuity', 'Travel Vaccinations', 'Hypertension Control', 'Acute Diagnostics'],
+        careStyle: 'Reliable, unhurried family-doctor approach with thorough physical exams and clear summaries.',
         education: 'Kempegowda Institute of Medical Sciences',
         languages: ['English', 'Kannada', 'Telugu'],
         slotIndex: 2,
@@ -648,7 +725,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 115,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[3],
-        bio: 'Non-invasive cardiac imaging specialist focused on women’s heart health and preventive cardiology.',
+        bio: 'Focuses on women’s cardiovascular health, pregnancy-related hypertension follow-up, diastolic function, and non-invasive cardiac imaging. AIIMS-trained cardiologist dedicated to early risk detection.',
+        focusAreas: ['Women’s Heart Health', 'Cardiac Imaging', 'Postpartum BP Care', 'Lipid Prevention'],
+        careStyle: 'Attentive and reassuring, taking extra time to address subtle symptoms often overlooked in women.',
         education: 'AIIMS New Delhi',
         languages: ['English', 'Malayalam', 'Hindi'],
         slotIndex: 3,
@@ -738,7 +817,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 145,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[1],
-        bio: 'Senior cardiologist leading preventive cardiac risk assessment, blood pressure optimization, and echo clinics.',
+        bio: 'Manages coronary risk prevention, uncontrolled blood pressure, heart failure follow-up, and echocardiography clinics across Bandra and Andheri. Brings 17 years of clinical cardiology experience from KEM Hospital.',
+        focusAreas: ['Coronary Risk Screening', 'Blood Pressure Control', 'Echocardiography', 'Heart Failure Care'],
+        careStyle: 'Calm, structured consultations that balance proactive diagnostics with practical nutrition coaching.',
         education: 'Seth GS Medical College & KEM Hospital',
         languages: ['English', 'Marathi', 'Hindi'],
         slotIndex: 0,
@@ -759,7 +840,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 130,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[2],
-        bio: 'Clinical dermatologist treating eczema, fungal infections, acne regimens, and full-body mole screening.',
+        bio: 'Treats stubborn eczema, coastal fungal infections, sun damage, adult acne, and suspicious moles via digital dermoscopy. Designs personalized treatment plans suited to Mumbai’s humid climate.',
+        focusAreas: ['Eczema & Fungal Care', 'Mole Mapping', 'Acne Regimens', 'Barrier Repair'],
+        careStyle: 'Focuses on gentle, evidence-backed dermatology with clear written regimens for home use.',
         education: 'Topiwala National Medical College, Mumbai',
         languages: ['English', 'Marathi', 'Hindi'],
         slotIndex: 1,
@@ -780,7 +863,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 135,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[0],
-        bio: 'Arthroscopy and joint preservation surgeon treating shoulder impingement, knee arthritis, and sports injuries.',
+        bio: 'Treats frozen shoulder, rotator cuff tears, knee osteoarthritis, and marathon overuse injuries using non-surgical injections and arthroscopic repair. Guides active recovery plans from acute pain back to sport.',
+        focusAreas: ['Shoulder Arthroscopy', 'Knee Osteoarthritis', 'Sports Rehab', 'Cartilage Care'],
+        careStyle: 'Explains every X-ray and MRI finding in plain terms and avoids premature surgery whenever rehab works.',
         education: 'Grant Medical College & JJ Hospital',
         languages: ['English', 'Gujarati', 'Hindi', 'Marathi'],
         slotIndex: 2,
@@ -800,7 +885,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 100,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[1],
-        bio: 'Pediatric consultant guiding infant growth, respiratory immunity, and school-age preventive visits.',
+        bio: 'Supports children from infancy through teen years with well-baby checks, respiratory immunity support, seasonal viral care, and nutrition counseling. Warm Wadia Hospital alumna trusted by busy Mumbai parents.',
+        focusAreas: ['Well-Baby Visits', 'Respiratory Immunity', 'Child Nutrition', 'School Physicals'],
+        careStyle: 'Warm, reassuring manner with kids and concise follow-up notes for parents after every visit.',
         education: 'Bai Jerbai Wadia Hospital for Children',
         languages: ['English', 'Hindi', 'Gujarati'],
         slotIndex: 3,
@@ -821,7 +908,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 90,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[2],
-        bio: 'Primary care internist focused on executive wellness, hypertension, diabetes care, and seasonal infections.',
+        bio: 'Provides comprehensive internal medicine care for busy executives and seniors managing hypertension, Type 2 diabetes, dengue/viral recovery, and annual preventive evaluations in South-Central Mumbai.',
+        focusAreas: ['Executive Health', 'Diabetes & BP Care', 'Viral Fever Recovery', 'Preventive Medicine'],
+        careStyle: 'Focused, thorough visits that turn complex lab panels into a prioritized 90-day health plan.',
         education: 'Lokmanya Tilak Municipal Medical College',
         languages: ['English', 'Hindi', 'Punjabi'],
         slotIndex: 4,
@@ -842,7 +931,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 150,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[3],
-        bio: 'Adult psychiatrist offering confidential therapy integration, anxiety treatment, and sleep medicine.',
+        bio: 'Cares for young adults and creatives experiencing anxiety, obsessive worry, mood dips, grief, and sleep disruption. Combines therapy-informed dialogue with careful, minimal-dose medication management.',
+        focusAreas: ['Anxiety & Stress', 'Mood Disorders', 'Sleep Medicine', 'Therapy Integration'],
+        careStyle: 'Empathetic, collaborative, and deeply attentive to work-life rhythms and emotional context.',
         education: 'KEM Hospital, Mumbai',
         languages: ['English', 'Hindi', 'Marathi'],
         slotIndex: 0,
@@ -932,7 +1023,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 130,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[1],
-        bio: 'Senior cardiologist specializing in preventive heart screening, ECG/echo evaluation, and hypertension care.',
+        bio: 'Leads preventive heart screening, complex hypertension clinics, and post-bypass cardiac rehabilitation for Delhi NCR patients. AIIMS-trained senior cardiologist with 19 years of diagnostic and outpatient care.',
+        focusAreas: ['Preventive Heart Screening', 'Hypertension', 'ECG & Echo Review', 'Post-Bypass Rehab'],
+        careStyle: 'Crisp, thorough assessments ensuring patients understand target blood pressure and ejection metrics.',
         education: 'AIIMS New Delhi',
         languages: ['English', 'Hindi', 'Punjabi'],
         slotIndex: 0,
@@ -953,7 +1046,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 110,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[2],
-        bio: 'Skin and hair specialist managing eczema, psoriasis, allergic dermatitis, and clinical aesthetics.',
+        bio: 'Treats psoriasis, pollution-aggravated eczema, allergic rashes, acne scarring, and hair fall across Central and South Delhi. Pairs medical dermatology with safe, evidence-based clinical procedures.',
+        focusAreas: ['Psoriasis & Eczema', 'Allergic Rashes', 'Hair Fall Care', 'Clinical Aesthetics'],
+        careStyle: 'Tailors seasonal skincare adjustments for Delhi winters and summers with straightforward follow-ups.',
         education: 'Maulana Azad Medical College, Delhi',
         languages: ['English', 'Hindi'],
         slotIndex: 1,
@@ -974,7 +1069,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 125,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[0],
-        bio: 'Orthopedic consultant focusing on knee preservation, ligament injuries, and degenerative back care.',
+        bio: 'Cares for patients with knee cartilage wear, ACL ligament injuries, sciatica, and degenerative lumbar back pain. Focuses on posture retraining, targeted injections, and minimally invasive surgical options.',
+        focusAreas: ['Knee Preservation', 'Ligament Injuries', 'Sciatica & Back Care', 'Joint Injections'],
+        careStyle: 'Structured, realistic recovery roadmaps that prioritize strength restoration and mobility.',
         education: 'Vardhman Mahavir Medical College, Delhi',
         languages: ['English', 'Hindi'],
         slotIndex: 2,
@@ -995,7 +1092,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 95,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[1],
-        bio: 'Pediatrician dedicated to asthma management, pediatric immunizations, and child nutrition counseling.',
+        bio: 'Manages pediatric asthma, seasonal bronchitis, immunization schedules, and childhood nutrition deficiencies. Helps Delhi families navigate air-quality flare-ups and school health clearances calmly.',
+        focusAreas: ['Pediatric Asthma', 'Immunizations', 'Child Nutrition', 'Seasonal Bronchitis'],
+        careStyle: 'Caring, clear explanations of inhaler technique and home monitoring for confident parenting.',
         education: 'Lady Hardinge Medical College, New Delhi',
         languages: ['English', 'Hindi'],
         slotIndex: 3,
@@ -1016,7 +1115,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 85,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: '',
-        bio: 'Internal medicine specialist caring for respiratory conditions, metabolic health, and preventive diagnostics.',
+        bio: 'Treats adult respiratory tract infections, COPD flares, metabolic diabetes, hypertension, and preventive senior health checkups. Combines clinical diagnostics with clear long-term care coordination.',
+        focusAreas: ['Respiratory Health', 'Diabetes & Metabolic Care', 'Senior Wellness', 'Preventive Diagnostics'],
+        careStyle: 'Unrushed diagnostic interviews that catch root causes early and keep medication lists lean.',
         education: 'University College of Medical Sciences, Delhi',
         languages: ['English', 'Hindi', 'Bengali'],
         slotIndex: 4,
@@ -1037,7 +1138,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 135,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[3],
-        bio: 'Clinical psychiatrist guiding anxiety recovery, mood disorders, adolescent counseling, and sleep hygiene.',
+        bio: 'Supports university students, young adults, and families working through exam stress, anxiety disorders, depression, and sleep hygiene challenges. Blends supportive counseling with evidence-based psychiatric care.',
+        focusAreas: ['Anxiety Recovery', 'Mood Disorders', 'Student Counseling', 'Sleep Hygiene'],
+        careStyle: 'Warm, structured conversations creating practical coping routines alongside steady medical follow-up.',
         education: 'IHBAS, University of Delhi',
         languages: ['English', 'Hindi', 'Punjabi'],
         slotIndex: 0,
@@ -1127,7 +1230,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 115,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[1],
-        bio: 'Senior cardiologist managing coronary risk prevention, lipid optimization, and cardiac rhythm clinics.',
+        bio: 'Manages coronary risk prevention, lipid optimization, atrial fibrillation, and heart rhythm clinics for Chennai adults and seniors. Madras Medical College alumnus with 18 years of outpatient cardiac care.',
+        focusAreas: ['Coronary Prevention', 'Rhythm & ECG Clinics', 'Lipid Optimization', 'Hypertension'],
+        careStyle: 'Methodical, reassuring guidance that breaks down complex cardiac tests into clear everyday steps.',
         education: 'Madras Medical College, Chennai',
         languages: ['English', 'Tamil'],
         slotIndex: 0,
@@ -1148,7 +1253,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 95,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[2],
-        bio: 'Clinical dermatologist treating eczema, psoriasis, pigment disorders, and pediatric skin allergies.',
+        bio: 'Treats pediatric skin allergies, chronic eczema, psoriasis, vitiligo, and pigment disorders using gentle topical protocols and phototherapy planning across Alwarpet and Greams Road.',
+        focusAreas: ['Pediatric Skin Allergies', 'Eczema & Psoriasis', 'Pigment Disorders', 'Phototherapy'],
+        careStyle: 'Attentive to sensitive skin needs with clear allergen-avoidance checklists for patients and parents.',
         education: 'Stanley Medical College, Chennai',
         languages: ['English', 'Tamil', 'Hindi'],
         slotIndex: 1,
@@ -1169,7 +1276,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 110,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[0],
-        bio: 'Joint preservation and spine rehabilitation specialist serving Adyar and Anna Nagar.',
+        bio: 'Focuses on knee osteoarthritis, shoulder tendonitis, fracture rehabilitation, and spine ergonomics across Adyar and Anna Nagar. Guides non-operative joint preservation and post-surgical recovery.',
+        focusAreas: ['Knee Osteoarthritis', 'Spine Rehabilitation', 'Shoulder Tendonitis', 'Fracture Rehab'],
+        careStyle: 'Clear functional movement goals tailored to each patient’s daily routine and mobility level.',
         education: 'Kilpauk Medical College, Chennai',
         languages: ['English', 'Tamil'],
         slotIndex: 2,
@@ -1189,7 +1298,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 85,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[1],
-        bio: 'Pediatric consultant guiding newborn wellness, allergy testing, and adolescent growth milestones.',
+        bio: 'Guides newborn wellness, food allergy testing, childhood asthma control, and adolescent growth milestones. Trained at Institute of Child Health, Egmore, offering warm clinic and video follow-ups.',
+        focusAreas: ['Newborn Wellness', 'Allergy Testing', 'Growth Milestones', 'Childhood Asthma'],
+        careStyle: 'Gentle, reassuring checkups with practical dietary and vaccination guidance in Tamil and English.',
         education: 'Institute of Child Health, Egmore',
         languages: ['English', 'Tamil', 'Malayalam'],
         slotIndex: 3,
@@ -1210,7 +1321,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 75,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: '',
-        bio: 'Internal medicine specialist caring for diabetes, hypertension, infectious fevers, and preventive health.',
+        bio: 'Cares for adults managing Type 2 diabetes, hypertension, monsoon viral fevers, and thyroid balance. Focuses on early metabolic prevention and coordinated lab monitoring across Chennai.',
+        focusAreas: ['Diabetes Management', 'Hypertension', 'Fever Diagnostics', 'Preventive Health'],
+        careStyle: 'Thorough, organized follow-ups that keep medications effective and side effects minimal.',
         education: 'Sri Ramachandra Medical College, Chennai',
         languages: ['English', 'Tamil', 'Telugu'],
         slotIndex: 4,
@@ -1230,7 +1343,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 120,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[3],
-        bio: 'Psychiatrist supporting anxiety management, insomnia recovery, and mindfulness-based behavioral care.',
+        bio: 'Supports adults dealing with generalized anxiety, caregiving burnout, insomnia recovery, and mood disorders using mindfulness-based behavioral therapy alongside gentle medical management.',
+        focusAreas: ['Anxiety Management', 'Insomnia Recovery', 'Mindfulness Therapy', 'Caregiver Burnout'],
+        careStyle: 'Respectful, unhurried listening in Tamil or English that prioritizes emotional safety and sleep restoration.',
         education: 'Madras Medical College, Chennai',
         languages: ['English', 'Tamil'],
         slotIndex: 0,
@@ -1320,7 +1435,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 95,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[1],
-        bio: 'Senior cardiologist in Visakhapatnam focusing on preventive heart wellness, echocardiography, and hypertension care.',
+        bio: 'Treats adult hypertension, chest pain evaluations, heart failure management, and lipid disorders across Visakhapatnam. Andhra Medical College graduate offering same-week echocardiography and preventive cardiac guidance.',
+        focusAreas: ['Hypertension Care', 'Echocardiography', 'Heart Failure', 'Preventive Cardiology'],
+        careStyle: 'Approachable and clear, walking coastal Andhra families through ECGs and lifestyle steps.',
         education: 'Andhra Medical College, Visakhapatnam',
         languages: ['English', 'Telugu', 'Hindi'],
         slotIndex: 0,
@@ -1340,7 +1457,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 70,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[1],
-        bio: 'Dedicated pediatrician offering newborn checks, vaccination schedules, and pediatric allergy consultations.',
+        bio: 'Cares for newborns, infants, and school children with scheduled vaccinations, respiratory allergy care, growth tracking, and acute fever management at MVP Colony.',
+        focusAreas: ['Newborn Checks', 'Vaccination Schedules', 'Pediatric Allergies', 'Fever Triage'],
+        careStyle: 'Kind, attentive care with detailed feeding charts and parent-friendly Telugu/English follow-ups.',
         education: 'Rangaraya Medical College, Kakinada',
         languages: ['English', 'Telugu', 'Hindi'],
         slotIndex: 1,
@@ -1361,7 +1480,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 100,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[0],
-        bio: 'Joint preservation, fracture rehabilitation, and spine care specialist serving coastal Andhra patients.',
+        bio: 'Specializes in fracture rehabilitation, knee arthritis, ligament trauma, and chronic back pain management for patients across coastal Andhra. Pairs imaging diagnostics with structured physiotherapy.',
+        focusAreas: ['Fracture Rehab', 'Knee Arthritis', 'Spine Care', 'Ligament Trauma'],
+        careStyle: 'Focuses on restoring pain-free walking and daily independence without rushed surgical decisions.',
         education: 'Andhra Medical College, Visakhapatnam',
         languages: ['English', 'Telugu'],
         slotIndex: 2,
@@ -1382,7 +1503,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 85,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[2],
-        bio: 'Dermatologist specializing in coastal humidity skin care, eczema, acne treatment, and hair health.',
+        bio: 'Treats coastal humidity rashes, eczema, fungal skin infections, acne, and hair thinning across adult and pediatric patients in Arilova and MVP Colony.',
+        focusAreas: ['Humidity Skin Care', 'Eczema & Acne', 'Hair Health', 'Fungal Infections'],
+        careStyle: 'Practical daily skincare routines adapted to humid coastal weather and sensitive skin.',
         education: 'SCB Medical College, Cuttack',
         languages: ['English', 'Odia', 'Telugu', 'Hindi'],
         slotIndex: 3,
@@ -1403,7 +1526,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 65,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: '',
-        bio: 'Internal medicine physician handling diabetes, thyroid regulation, seasonal fevers, and complete adult checkups.',
+        bio: 'Manages Type 2 diabetes, thyroid disorders, seasonal viral fevers, and complete adult annual checkups. Trusted Visakhapatnam internist with 17 years of family primary care.',
+        focusAreas: ['Diabetes Control', 'Thyroid Regulation', 'Seasonal Fevers', 'Adult Checkups'],
+        careStyle: 'Patient, thorough diagnostic workups and simple diet adjustments families can follow easily.',
         education: 'Andhra Medical College, Visakhapatnam',
         languages: ['English', 'Telugu', 'Hindi'],
         slotIndex: 4,
@@ -1423,7 +1548,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 105,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[3],
-        bio: 'Psychiatrist offering supportive counseling, anxiety care, adolescent mental health, and sleep clinics.',
+        bio: 'Provides confidential support for anxiety, adolescent exam stress, mood balance, and sleep clinics in Visakhapatnam. NIMHANS-trained psychiatrist integrating therapy and gentle medication.',
+        focusAreas: ['Anxiety Care', 'Adolescent Stress', 'Sleep Clinics', 'Mood Support'],
+        careStyle: 'Calm, welcoming conversations that help patients and families feel heard without stigma.',
         education: 'NIMHANS Bengaluru',
         languages: ['English', 'Telugu', 'Hindi'],
         slotIndex: 0,
@@ -1513,7 +1640,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 90,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[1],
-        bio: 'Senior cardiologist in Vijayawada specializing in preventive cardiac evaluation, ECG diagnostics, and hypertension care.',
+        bio: 'Evaluates hypertension, chest pain, lipid elevation, and ischemic heart disease across Vijayawada and Tadepalli. Senior cardiologist with 18 years guiding preventive ECG diagnostics and medication stability.',
+        focusAreas: ['Preventive Cardiology', 'ECG Diagnostics', 'Hypertension', 'Ischemic Follow-Up'],
+        careStyle: 'Clear, attentive communication giving patients and caregivers complete clarity on cardiac plans.',
         education: 'Siddhartha Medical College, Vijayawada',
         languages: ['English', 'Telugu', 'Hindi'],
         slotIndex: 0,
@@ -1533,7 +1662,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 65,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[1],
-        bio: 'Child specialist providing immunization care, newborn checkups, nutrition guidance, and fever management.',
+        bio: 'Cares for infants, toddlers, and children with immunization care, newborn checkups, nutrition guidance, and viral fever recovery at Governorpet.',
+        focusAreas: ['Immunization Care', 'Newborn Checkups', 'Child Nutrition', 'Fever Management'],
+        careStyle: 'Warm, reassuring manner that comforts children and gives parents step-by-step home guidance.',
         education: 'Guntur Medical College',
         languages: ['English', 'Telugu'],
         slotIndex: 1,
@@ -1554,7 +1685,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 95,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[0],
-        bio: 'Orthopedic surgeon treating knee osteoarthritis, shoulder pain, and sports ligament injuries.',
+        bio: 'Treats knee osteoarthritis, shoulder rotator cuff pain, sports ligament injuries, and fracture recovery across Benz Circle and MG Road.',
+        focusAreas: ['Knee Osteoarthritis', 'Shoulder Pain', 'Ligament Injuries', 'Joint Mobility'],
+        careStyle: 'Practical orthopedic counseling focused on guided physiotherapy and joint longevity.',
         education: 'Siddhartha Medical College, Vijayawada',
         languages: ['English', 'Telugu', 'Hindi'],
         slotIndex: 2,
@@ -1575,7 +1708,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 80,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[2],
-        bio: 'Dermatologist managing chronic eczema, acne care, sun-sensitivity rashes, and clinical skin screenings.',
+        bio: 'Manages chronic eczema, teenage and adult acne, sun-sensitivity rashes, and full-body skin screenings for patients across Vijayawada and Guntur.',
+        focusAreas: ['Chronic Eczema', 'Acne Care', 'Sun Sensitivity', 'Skin Screenings'],
+        careStyle: 'Gentle, science-based skin plans tailored for warm climates and sensitive skin barriers.',
         education: 'Kasturba Medical College, Mangalore',
         languages: ['English', 'Telugu', 'Hindi'],
         slotIndex: 3,
@@ -1596,7 +1731,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 60,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: '',
-        bio: 'Primary care internist focused on diabetes management, viral fever recovery, and annual metabolic panels.',
+        bio: 'Internist dedicated to diabetes management, hypertension, viral fever recovery, and annual metabolic health panels in central Vijayawada.',
+        focusAreas: ['Diabetes Care', 'Viral Recovery', 'Metabolic Panels', 'Adult Primary Care'],
+        careStyle: 'Steady, attentive family-physician style focusing on clear preventive blood targets.',
         education: 'Guntur Medical College',
         languages: ['English', 'Telugu'],
         slotIndex: 4,
@@ -1616,7 +1753,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 95,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[3],
-        bio: 'Psychiatrist supporting anxiety recovery, student stress care, sleep disorders, and family wellness.',
+        bio: 'Supports adults, college students, and families managing anxiety recovery, academic stress, sleep disorders, and emotional wellness in Tadepalli and via video.',
+        focusAreas: ['Anxiety Recovery', 'Student Stress', 'Sleep Disorders', 'Family Wellness'],
+        careStyle: 'Warm, judgment-free counseling combined with thoughtful, gradual medical support.',
         education: 'Osmania Medical College, Hyderabad',
         languages: ['English', 'Telugu', 'Hindi'],
         slotIndex: 0,
@@ -1691,7 +1830,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 145,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[0],
-        bio: 'Board-certified clinical cardiologist specializing in preventive heart care, hypertension management, and echocardiography.',
+        bio: 'Board-certified cardiologist caring for adults with hypertension, complex lipid disorders, palpitations, and preventive cardiovascular risk. Combines echocardiography diagnostics with personalized nutrition and exercise prescriptions.',
+        focusAreas: ['Preventive Heart Care', 'Hypertension', 'Echocardiography', 'Lipid Genetics'],
+        careStyle: 'Collaborative and unhurried, explaining diagnostic numbers visually so patients feel confident in their plan.',
         education: 'Johns Hopkins University School of Medicine',
         languages: ['English', 'French'],
         slotIndex: 0,
@@ -1711,7 +1852,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 150,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[0],
-        bio: 'Sports medicine and joint preservation specialist focusing on minimally invasive knee and shoulder rehabilitation.',
+        bio: 'Orthopedic sports medicine specialist treating ACL tears, rotator cuff injuries, runner’s knee, and early joint arthritis. Prioritizes biomechanics-guided physical therapy and minimally invasive arthroscopic procedures.',
+        focusAreas: ['Sports Medicine', 'Knee & Shoulder Rehab', 'Arthroscopy', 'Joint Preservation'],
+        careStyle: 'Athletic-goal oriented, designing realistic return-to-sport timelines with physical therapists.',
         education: 'Stanford University School of Medicine',
         languages: ['English', 'Japanese'],
         slotIndex: 1,
@@ -1731,7 +1874,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 105,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[1],
-        bio: 'Dedicated pediatrician providing developmental screenings, childhood immunizations, and same-day sick visits.',
+        bio: 'Provides developmental screenings, newborn wellness exams, childhood immunizations, asthma management, and same-day sick visits in San Francisco. Known for calm, parent-supportive follow-up care.',
+        focusAreas: ['Developmental Screenings', 'Immunizations', 'Same-Day Sick Visits', 'Childhood Asthma'],
+        careStyle: 'Gentle and reassuring with little ones while empowering parents with clear, evidence-based guidance.',
         education: 'UCSF School of Medicine',
         languages: ['English', 'Malayalam', 'Hindi'],
         slotIndex: 2,
@@ -1752,7 +1897,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 90,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_MALE[1],
-        bio: 'Primary care and family physician guiding annual physicals, chronic metabolic care, and specialist referrals.',
+        bio: 'Primary care and family physician guiding comprehensive annual physicals, chronic metabolic conditions, preventive cancer screenings, and coordinated specialist referrals across San Francisco.',
+        focusAreas: ['Annual Physicals', 'Metabolic Health', 'Chronic Care', 'Specialist Coordination'],
+        careStyle: 'Whole-person osteopathic perspective connecting sleep, stress, nutrition, and lab markers.',
         education: 'Michigan State University COM',
         languages: ['English'],
         slotIndex: 3,
@@ -1772,7 +1919,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 125,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[2],
-        bio: 'Medical and surgical dermatologist specializing in skin cancer screenings, eczema, and teledermatology.',
+        bio: 'Medical and surgical dermatologist performing full-body skin cancer screenings, rosacea management, eczema care, and high-resolution teledermatology evaluations.',
+        focusAreas: ['Skin Cancer Screening', 'Eczema & Rosacea', 'Acne Care', 'Teledermatology'],
+        careStyle: 'Thorough, reassuring exams with transparent biopsy and topical treatment explanations.',
         education: 'Columbia University Vagelos College',
         languages: ['English', 'Spanish'],
         slotIndex: 4,
@@ -1793,7 +1942,9 @@ export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData
         telehealthFee: 175,
         modes: ['In-Clinic', 'Telehealth'],
         photoUrl: PORTRAIT_FEMALE[3],
-        bio: 'Adult psychiatrist offering evidence-based anxiety, depression, ADHD, and sleep care.',
+        bio: 'Adult psychiatrist offering evidence-based treatment for generalized anxiety, depression, adult ADHD, and circadian sleep disorders through both private clinic and video visits.',
+        focusAreas: ['Anxiety & Mood Care', 'Adult ADHD', 'Circadian Sleep', 'Medication Management'],
+        careStyle: 'Thoughtful, collaborative therapy-informed psychiatry centered on sustainable daily functioning.',
         education: 'Yale School of Medicine',
         languages: ['English', 'Arabic'],
         slotIndex: 0,
@@ -1808,6 +1959,8 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     name: 'Dr. Arjun Sharma',
     credentials: 'MD, DM (Cardiology)',
     specialty: 'Cardiology',
+    hospitalId: 'tele-hub-teleheart-delhi',
+    hospitalIds: ['tele-hub-teleheart-delhi'],
     branch: 'National TeleHeart Network · New Delhi',
     branchAddress: 'Online Video Clinic (Based in New Delhi)',
     cityName: 'New Delhi',
@@ -1819,7 +1972,9 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     modes: ['Telehealth'],
     telehealthNationwide: true,
     photoUrl: PORTRAIT_MALE[1],
-    bio: 'Nationwide telecardiology lead reviewing ECG reports, home BP trends, and preventive lipid therapy across timezones.',
+    bio: 'Reviews ECG strips, home blood pressure logs, echocardiogram reports, and preventive lipid therapy for patients connecting across timezones. AIIMS-trained telecardiology lead offering comprehensive second opinions.',
+    focusAreas: ['ECG & Echo Review', 'Home BP Titration', 'Lipid Therapy', 'Cardiac Second Opinions'],
+    careStyle: 'Turns complex cardiology reports into straightforward video summaries with clear digital prescriptions.',
     education: 'AIIMS New Delhi',
     languages: ['English', 'Hindi', 'Punjabi'],
     slotIndex: 0,
@@ -1829,6 +1984,8 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     name: 'Dr. Mira Natarajan',
     credentials: 'MD (Dermatology), FAAD',
     specialty: 'Dermatology',
+    hospitalId: 'tele-hub-dermaconnect-chennai',
+    hospitalIds: ['tele-hub-dermaconnect-chennai'],
     branch: 'DermaConnect Online · Chennai',
     branchAddress: 'Online Video Clinic (Based in Chennai)',
     cityName: 'Chennai',
@@ -1840,7 +1997,9 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     modes: ['Telehealth'],
     telehealthNationwide: true,
     photoUrl: PORTRAIT_FEMALE[2],
-    bio: 'Teledermatology specialist providing high-resolution rash diagnosis, acne prescriptions, and hair fall treatment anywhere.',
+    bio: 'Provides high-resolution rash diagnosis, acne prescriptions, eczema flare management, and hair fall treatment via HD video consultations anywhere. Evaluates uploaded skin photos before prescribing tailored regimens.',
+    focusAreas: ['Teledermatology', 'Rash & Acne Rx', 'Eczema Flare Care', 'Hair Fall Plans'],
+    careStyle: 'Detail-focused visual consultations with step-by-step product layering instructions.',
     education: 'Madras Medical College',
     languages: ['English', 'Tamil', 'Hindi'],
     slotIndex: 1,
@@ -1850,6 +2009,8 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     name: 'Dr. Sameer Kapoor',
     credentials: 'MD (Pediatrics)',
     specialty: 'Pediatrics',
+    hospitalId: 'tele-hub-kidcare-mumbai',
+    hospitalIds: ['tele-hub-kidcare-mumbai'],
     branch: 'KidCare Virtual Hub · Mumbai',
     branchAddress: 'Online Video Clinic (Based in Mumbai)',
     cityName: 'Mumbai',
@@ -1861,7 +2022,9 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     modes: ['Telehealth'],
     telehealthNationwide: true,
     photoUrl: PORTRAIT_MALE[2],
-    bio: 'On-demand pediatric video doctor guiding fever triage, infant feeding plans, and childhood allergy management nationwide.',
+    bio: 'Guides parents nationwide on pediatric fever triage, infant feeding transitions, cough/cold monitoring, and childhood allergy plans via video. Offers calm reassurance when clinic travel is inconvenient.',
+    focusAreas: ['Pediatric Fever Triage', 'Infant Feeding', 'Allergy Guidance', 'Parent Counseling'],
+    careStyle: 'Supportive, calm video evaluations that teach parents exact comfort measures and warning signs.',
     education: 'KEM Hospital, Mumbai',
     languages: ['English', 'Hindi', 'Marathi'],
     slotIndex: 2,
@@ -1871,6 +2034,8 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     name: 'Dr. Ishita Banerjee',
     credentials: 'MD (Psychiatry)',
     specialty: 'Psychiatry',
+    hospitalId: 'tele-hub-mindbridge-bengaluru',
+    hospitalIds: ['tele-hub-mindbridge-bengaluru'],
     branch: 'MindBridge Virtual · Bengaluru',
     branchAddress: 'Online Video Clinic (Based in Bengaluru)',
     cityName: 'Bengaluru',
@@ -1882,7 +2047,9 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     modes: ['Telehealth'],
     telehealthNationwide: true,
     photoUrl: PORTRAIT_FEMALE[3],
-    bio: 'Confidential nationwide tele-psychiatry for burnout, anxiety, insomnia, and medication follow-ups from home.',
+    bio: 'Delivers confidential nationwide tele-psychiatry for occupational burnout, generalized anxiety, insomnia, and stable medication follow-ups from the privacy of home. NIMHANS graduate focused on holistic recovery.',
+    focusAreas: ['Burnout Recovery', 'Anxiety & Insomnia', 'Medication Follow-Ups', 'CBT Integration'],
+    careStyle: 'Deeply empathetic, unhurried video sessions respecting privacy and individual pacing.',
     education: 'NIMHANS Bengaluru',
     languages: ['English', 'Bengali', 'Hindi'],
     slotIndex: 3,
@@ -1892,6 +2059,8 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     name: 'Dr. Raghav Desai',
     credentials: 'MS (Orthopedics)',
     specialty: 'Orthopedics',
+    hospitalId: 'tele-hub-orthorehab-hyderabad',
+    hospitalIds: ['tele-hub-orthorehab-hyderabad'],
     branch: 'OrthoRehab Virtual · Hyderabad',
     branchAddress: 'Online Video Clinic (Based in Hyderabad)',
     cityName: 'Hyderabad',
@@ -1903,7 +2072,9 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     modes: ['Telehealth'],
     telehealthNationwide: true,
     photoUrl: PORTRAIT_MALE[0],
-    bio: 'Virtual spine, posture, and MRI second-opinion specialist creating personalized physiotherapy plans nationwide.',
+    bio: 'Specializes in virtual spine and posture assessments, X-ray/MRI second opinions, and personalized physiotherapy roadmaps for knee, neck, and lower-back pain anywhere in the country.',
+    focusAreas: ['MRI Second Opinions', 'Spine & Posture', 'Virtual Rehab Plans', 'Knee Pain Triage'],
+    careStyle: 'Uses live movement screening on video and visual anatomy models to explain pain relief.',
     education: 'NIMS Hyderabad',
     languages: ['English', 'Telugu', 'Hindi', 'Gujarati'],
     slotIndex: 4,
@@ -1913,7 +2084,9 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     name: 'Dr. Radhika Sastry',
     credentials: 'MD (Internal Medicine)',
     specialty: 'General Medicine',
-    branch: 'Meridian Virtual Primary · Bengaluru',
+    hospitalId: 'tele-hub-virtual-primary-bengaluru',
+    hospitalIds: ['tele-hub-virtual-primary-bengaluru'],
+    branch: 'MediConnect Virtual Primary · Bengaluru',
     branchAddress: 'Online Video Clinic (Based in Bengaluru)',
     cityName: 'Bengaluru',
     experienceYears: 15,
@@ -1924,7 +2097,9 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     modes: ['Telehealth'],
     telehealthNationwide: true,
     photoUrl: PORTRAIT_FEMALE[0],
-    bio: '24/7 virtual primary care physician interpreting lab reports, managing diabetes/thyroid, and issuing digital Rx.',
+    bio: 'Primary care physician interpreting blood panels, managing Type 2 diabetes and thyroid disorders, and issuing digital prescriptions across multiple languages via video consultations.',
+    focusAreas: ['Lab Report Review', 'Diabetes & Thyroid', 'Digital Prescriptions', 'Preventive Primary Care'],
+    careStyle: 'Structured, bilingual clarity so patients leave every video visit with an exact medication checklist.',
     education: 'St. John’s Medical College, Bengaluru',
     languages: ['English', 'Telugu', 'Kannada', 'Hindi'],
     slotIndex: 0,
@@ -1934,6 +2109,8 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     name: 'Dr. Omar Farooq',
     credentials: 'MD, DNB (General Medicine)',
     specialty: 'General Medicine',
+    hospitalId: 'tele-hub-careanywhere-hyderabad',
+    hospitalIds: ['tele-hub-careanywhere-hyderabad'],
     branch: 'CareAnywhere Video Desk · Hyderabad',
     branchAddress: 'Online Video Clinic (Based in Hyderabad)',
     cityName: 'Hyderabad',
@@ -1945,7 +2122,9 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     modes: ['Telehealth'],
     telehealthNationwide: true,
     photoUrl: '',
-    bio: 'Same-day video doctor for viral fevers, respiratory symptoms, travel health advice, and prescription renewals.',
+    bio: 'Provides same-day video consultations for viral fevers, seasonal coughs, sinusitis, travel health preparation, and chronic prescription renewals without clinic wait times.',
+    focusAreas: ['Viral Fever Triage', 'Respiratory Relief', 'Travel Health Advice', 'Rx Renewals'],
+    careStyle: 'Prompt, reassuring symptom evaluation paired with clear recovery timelines.',
     education: 'Osmania Medical College, Hyderabad',
     languages: ['English', 'Hindi', 'Urdu', 'Telugu'],
     slotIndex: 2,
@@ -1955,7 +2134,9 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     name: 'Dr. Evelyn Reed',
     credentials: 'MD, FACC',
     specialty: 'Cardiology',
-    branch: 'Meridian TeleHeart · San Francisco',
+    hospitalId: 'tele-hub-teleheart-sf',
+    hospitalIds: ['tele-hub-teleheart-sf'],
+    branch: 'MediConnect TeleHeart · San Francisco',
     branchAddress: 'Online Video Clinic (Based in San Francisco)',
     cityName: 'San Francisco',
     experienceYears: 14,
@@ -1966,7 +2147,9 @@ export const NATIONWIDE_TELEHEALTH_DOCTORS: Doctor[] = [
     modes: ['Telehealth'],
     telehealthNationwide: true,
     photoUrl: PORTRAIT_FEMALE[0],
-    bio: 'Cross-border preventive cardiology second opinions, lipid review, and echocardiography consultations online.',
+    bio: 'Delivers cross-border preventive cardiology second opinions, advanced lipid review, and echocardiography consultations online for adults seeking evidence-based heart longevity guidance.',
+    focusAreas: ['Cardiology Second Opinions', 'Lipid Genetics', 'Echocardiography Review', 'Heart Longevity'],
+    careStyle: 'Collaborative, unhurried video reviews synthesizing years of labs and family cardiac history.',
     education: 'Johns Hopkins University School of Medicine',
     languages: ['English', 'French'],
     slotIndex: 1,
@@ -2010,106 +2193,306 @@ const CUSTOM_CLINIC_TEMPLATES = [
   },
 ];
 
-const CUSTOM_DOC_TEMPLATES: {
-  firstNames: string[];
-  lastNames: string[];
+interface SpecialtyDoctorArchetype {
   specialty: Specialty;
   credentials: string;
   gender: 'F' | 'M';
+  firstNames: string[];
+  lastNames: string[];
   bioTemplate: string;
+  focusAreas: string[];
+  careStyle: string;
   education: string;
-}[] = [
-  {
-    firstNames: ['Dr. Madhavi', 'Dr. Aparna', 'Dr. Rekha', 'Dr. Shilpa'],
-    lastNames: ['Rao', 'Sharma', 'Patel', 'Reddy'],
-    specialty: 'Cardiology',
-    credentials: 'MD, DM (Cardiology)',
-    gender: 'F',
-    bioTemplate: 'Cardiologist serving {city} with ECG diagnostics, hypertension care, and preventive heart consultations.',
-    education: 'AIIMS Fellowship · Cardiology',
-  },
-  {
-    firstNames: ['Dr. Mahesh', 'Dr. Naveen', 'Dr. Sandeep', 'Dr. Vivek'],
-    lastNames: ['Kumar', 'Verma', 'Naidu', 'Joshi'],
-    specialty: 'Orthopedics',
-    credentials: 'MS (Orthopedics)',
-    gender: 'M',
-    bioTemplate: 'Orthopedic specialist in {city} focused on knee arthritis, fracture care, and sports injury rehab.',
-    education: 'PGIMER Orthopedic Residency',
-  },
-  {
-    firstNames: ['Dr. Jyothi', 'Dr. Keerthi', 'Dr. Pallavi', 'Dr. Vandana'],
-    lastNames: ['Nair', 'Devi', 'Kulkarni', 'Babu'],
-    specialty: 'Pediatrics',
-    credentials: 'MD (Pediatrics)',
-    gender: 'F',
-    bioTemplate: 'Trusted pediatrician for {city} families handling child immunizations, nutrition, and acute care.',
-    education: 'CMC Vellore Pediatrics',
-  },
-  {
-    firstNames: ['Dr. Ramesh', 'Dr. Srinivas', 'Dr. Deepak', 'Dr. Anil'],
-    lastNames: ['Gupta', 'Raju', 'Bhat', 'Menon'],
-    specialty: 'General Medicine',
-    credentials: 'MD (Internal Medicine)',
-    gender: 'M',
-    bioTemplate: 'Primary care internist in {city} managing diabetes, fever evaluation, thyroid health, and checkups.',
-    education: 'JIPMER Internal Medicine',
-  },
-  {
-    firstNames: ['Dr. Snehal', 'Dr. Niharika', 'Dr. Pooja', 'Dr. Tanya'],
-    lastNames: ['Desai', 'Agarwal', 'Choudhary', 'Iyer'],
-    specialty: 'Dermatology',
-    credentials: 'MD (DVL)',
-    gender: 'F',
-    bioTemplate: 'Clinical dermatologist in {city} treating skin allergies, eczema, acne, and hair disorders.',
-    education: 'KEM Hospital Dermatology',
-  },
-  {
-    firstNames: ['Dr.Sameer', 'Dr. Nikhil', 'Dr. Gaurav', 'Dr. Tarun'],
-    lastNames: ['Kulkarni', 'Mehta', 'Sastry', 'Sinha'],
-    specialty: 'Psychiatry',
-    credentials: 'MD (Psychiatry)',
-    gender: 'M',
-    bioTemplate: 'Psychiatrist in {city} supporting stress recovery, anxiety management, and sleep wellness.',
-    education: 'NIMHANS Psychiatry',
-  },
-  {
-    firstNames: ['Dr. Haritha', 'Dr. Padma', 'Dr. Lavanya', 'Dr. Sudha'],
-    lastNames: ['Varma', 'Prasad', 'Saxena', 'Pillai'],
-    specialty: 'General Medicine',
-    credentials: 'MBBS, DNB (Family Med)',
-    gender: 'F',
-    bioTemplate: 'Family physician in {city} offering preventive screenings, metabolic care, and same-day clinic visits.',
-    education: 'National Board of Examinations',
-  },
-  {
-    firstNames: ['Dr. Kiran', 'Dr. Ajay', 'Dr. Rohit', 'Dr. Pradeep'],
-    lastNames: ['Shetty', 'Chauhan', 'Das', 'Mishra'],
-    specialty: 'Cardiology',
-    credentials: 'MD, DNB (Cardiology)',
-    gender: 'M',
-    bioTemplate: 'Attending heart specialist in {city} offering lipid management, stress testing, and cardiac follow-ups.',
-    education: 'CMC Vellore Cardiology',
-  },
-  {
-    firstNames: ['Dr. Anitha', 'Dr. Vasudha', 'Dr. Meenakshi', 'Dr. Kavitha'],
-    lastNames: ['Krishnan', 'Srinivasan', 'Rao', 'Bansal'],
-    specialty: 'Pediatrics',
-    credentials: 'MD, DCH (Pediatrics)',
-    gender: 'F',
-    bioTemplate: 'Child wellness specialist in {city} supporting infant care, asthma management, and school physicals.',
-    education: 'Madras Medical College',
-  },
-  {
-    firstNames: ['Dr. Vishal', 'Dr. Manohar', 'Dr. Teja', 'Dr. Ashok'],
-    lastNames: ['Patil', 'Babu', 'Kapur', 'Gowda'],
-    specialty: 'Orthopedics',
-    credentials: 'MS, DNB (Ortho)',
-    gender: 'M',
-    bioTemplate: 'Spine and joint consultant in {city} offering physiotherapy coordination and minimally invasive care.',
-    education: 'Grant Medical College',
-  },
-];
+}
+
+const SPECIALTY_ARCHETYPES: Record<Specialty, SpecialtyDoctorArchetype[]> = {
+  Cardiology: [
+    {
+      specialty: 'Cardiology',
+      credentials: 'MD, DM (Cardiology)',
+      gender: 'F',
+      firstNames: ['Dr. Madhavi', 'Dr. Aparna', 'Dr. Rekha', 'Dr. Shilpa', 'Dr. Rohini', 'Dr. Vasudha'],
+      lastNames: ['Rao', 'Sharma', 'Patel', 'Reddy', 'Nambiar', 'Kulkarni'],
+      bioTemplate: 'Attending cardiologist at {hospital} in {city}, evaluating resistant hypertension, chest discomfort, lipid disorders, and preventive heart risk with on-site ECG and 2D echocardiography.',
+      focusAreas: ['Hypertension Care', '2D Echocardiography', 'Lipid Management', 'Preventive Cardiology'],
+      careStyle: 'Walks patients step by step through ECGs and cholesterol goals so medication plans feel clear.',
+      education: 'AIIMS Fellowship · Cardiology',
+    },
+    {
+      specialty: 'Cardiology',
+      credentials: 'MD, DNB (Cardiology)',
+      gender: 'M',
+      firstNames: ['Dr. Kiran', 'Dr. Ajay', 'Dr. Rohit', 'Dr. Pradeep', 'Dr. Harsha', 'Dr. Vivek'],
+      lastNames: ['Shetty', 'Chauhan', 'Das', 'Mishra', 'Babu', 'Agarwal'],
+      bioTemplate: 'Non-invasive heart specialist at {hospital} in {city}, guiding arrhythmia monitoring, treadmill stress diagnostics, and post-angioplasty recovery for adult patients.',
+      focusAreas: ['Arrhythmia & Holter', 'Stress Testing', 'Post-Stent Follow-Up', 'Heart Failure Care'],
+      careStyle: 'Data-led yet reassuring, reviewing home blood pressure and diagnostic trends step by step.',
+      education: 'CMC Vellore Cardiology',
+    },
+  ],
+  Orthopedics: [
+    {
+      specialty: 'Orthopedics',
+      credentials: 'MS (Orthopedics)',
+      gender: 'M',
+      firstNames: ['Dr. Mahesh', 'Dr. Naveen', 'Dr. Sandeep', 'Dr. Vivek', 'Dr. Karthik', 'Dr. Vinay'],
+      lastNames: ['Kumar', 'Verma', 'Naidu', 'Joshi', 'Hegde', 'Menon'],
+      bioTemplate: 'Orthopedic consultant at {hospital} in {city}, treating knee osteoarthritis, fracture recovery, ligament sprains, and chronic back pain using X-ray/MRI assessment and targeted rehab.',
+      focusAreas: ['Knee Arthritis', 'Fracture Care', 'Sports Rehab', 'Spine Mobility'],
+      careStyle: 'Prioritizes conservative rehab and joint preservation before recommending surgical intervention.',
+      education: 'PGIMER Orthopedic Residency',
+    },
+    {
+      specialty: 'Orthopedics',
+      credentials: 'MS, DNB (Ortho)',
+      gender: 'M',
+      firstNames: ['Dr. Vishal', 'Dr. Manohar', 'Dr. Teja', 'Dr. Ashok', 'Dr. Pranav', 'Dr. Varun'],
+      lastNames: ['Patil', 'Babu', 'Kapur', 'Gowda', 'Nair', 'Sinha'],
+      bioTemplate: 'Spine and sports injury specialist practicing at {hospital} in {city}, focused on rotator cuff tears, cervical neck strain, knee instability, and guided physiotherapy recovery.',
+      focusAreas: ['Spine & Neck Care', 'Rotator Cuff', 'Knee Stability', 'Physiotherapy Planning'],
+      careStyle: 'Clear imaging walk-throughs and functional movement milestones tailored to everyday comfort.',
+      education: 'Grant Medical College',
+    },
+  ],
+  Pediatrics: [
+    {
+      specialty: 'Pediatrics',
+      credentials: 'MD (Pediatrics)',
+      gender: 'F',
+      firstNames: ['Dr. Jyothi', 'Dr. Keerthi', 'Dr. Pallavi', 'Dr. Vandana', 'Dr. Swetha', 'Dr. Divya'],
+      lastNames: ['Nair', 'Devi', 'Kulkarni', 'Babu', 'Choudhary', 'Rao'],
+      bioTemplate: 'Pediatrician at {hospital} in {city}, caring for newborns, toddlers, and school-aged children across immunizations, infant nutrition, seasonal respiratory care, and growth milestones.',
+      focusAreas: ['Childhood Vaccinations', 'Infant Nutrition', 'Acute Fever Care', 'Growth Milestones'],
+      careStyle: 'Gentle examinations that put children at ease while giving parents clear written home-care guides.',
+      education: 'CMC Vellore Pediatrics',
+    },
+    {
+      specialty: 'Pediatrics',
+      credentials: 'MD, DCH (Pediatrics)',
+      gender: 'F',
+      firstNames: ['Dr. Anitha', 'Dr. Meenakshi', 'Dr. Kavitha', 'Dr. Bhavana', 'Dr. Shreya', 'Dr. Nivedita'],
+      lastNames: ['Krishnan', 'Srinivasan', 'Rao', 'Bansal', 'Deshpande', 'Jain'],
+      bioTemplate: 'Child wellness specialist at {hospital} in {city}, supporting infant feeding plans, pediatric asthma management, allergy evaluations, and school health clearances.',
+      focusAreas: ['Infant Wellness', 'Pediatric Asthma', 'Allergy Care', 'School Physicals'],
+      careStyle: 'Calm, child-friendly approach paired with practical instructions parents can trust.',
+      education: 'Madras Medical College',
+    },
+  ],
+  'General Medicine': [
+    {
+      specialty: 'General Medicine',
+      credentials: 'MD (Internal Medicine)',
+      gender: 'M',
+      firstNames: ['Dr. Ramesh', 'Dr. Srinivas', 'Dr. Deepak', 'Dr. Anil', 'Dr. Prakash', 'Dr. Santosh'],
+      lastNames: ['Gupta', 'Raju', 'Bhat', 'Menon', 'Saxena', 'Iyer'],
+      bioTemplate: 'Senior internist at {hospital} in {city}, managing Type 2 diabetes, thyroid disorders, prolonged fevers, and comprehensive adult health panels with longitudinal chronic care.',
+      focusAreas: ['Diabetes Control', 'Thyroid Health', 'Fever Evaluation', 'Preventive Panels'],
+      careStyle: 'Methodical diagnostic interviews and practical lifestyle recommendations tailored to daily life.',
+      education: 'JIPMER Internal Medicine',
+    },
+    {
+      specialty: 'General Medicine',
+      credentials: 'MBBS, DNB (Family Med)',
+      gender: 'F',
+      firstNames: ['Dr. Haritha', 'Dr. Padma', 'Dr. Lavanya', 'Dr. Sudha', 'Dr. Archana', 'Dr. Nandita'],
+      lastNames: ['Varma', 'Prasad', 'Saxena', 'Pillai', 'Kulkarni', 'Sharma'],
+      bioTemplate: 'Family primary care physician at {hospital} in {city}, delivering preventive screenings, women’s metabolic health, respiratory infection care, and coordinated follow-ups.',
+      focusAreas: ['Family Primary Care', 'Preventive Screenings', 'Metabolic Health', 'Respiratory Care'],
+      careStyle: 'Warm, approachable consultations answering every lab question clearly for multi-generational households.',
+      education: 'National Board of Examinations',
+    },
+  ],
+  Dermatology: [
+    {
+      specialty: 'Dermatology',
+      credentials: 'MD (DVL)',
+      gender: 'F',
+      firstNames: ['Dr. Snehal', 'Dr. Niharika', 'Dr. Pooja', 'Dr. Tanya', 'Dr. Meghna', 'Dr. Aditi'],
+      lastNames: ['Desai', 'Agarwal', 'Choudhary', 'Iyer', 'Kapoor', 'Nair'],
+      bioTemplate: 'Consultant dermatologist at {hospital} in {city}, treating eczema, allergic skin rashes, acne scarring, fungal infections, and hair thinning with tailored clinical regimens.',
+      focusAreas: ['Eczema & Allergies', 'Acne & Scarring', 'Hair Disorders', 'Skin Screenings'],
+      careStyle: 'Focuses on simple, barrier-friendly skincare schedules with realistic healing timelines.',
+      education: 'KEM Hospital Dermatology',
+    },
+    {
+      specialty: 'Dermatology',
+      credentials: 'MD, DDVL (Dermatology)',
+      gender: 'F',
+      firstNames: ['Dr. Ritu', 'Dr. Aishwarya', 'Dr. Sonam', 'Dr. Kruti', 'Dr. Maya', 'Dr. Rhea'],
+      lastNames: ['Malhotra', 'Patel', 'Reddy', 'Bose', 'Joshi', 'Shetty'],
+      bioTemplate: 'Clinical skin and scalp specialist at {hospital} in {city}, providing dermoscopy mole evaluations, pigment care, psoriasis management, and pediatric rash treatment.',
+      focusAreas: ['Dermoscopy Screening', 'Pigmentation Care', 'Psoriasis Therapy', 'Scalp Health'],
+      careStyle: 'Clear, evidence-led skin plans free of unnecessary steps and tailored to local climate.',
+      education: 'Christian Medical College',
+    },
+  ],
+  Psychiatry: [
+    {
+      specialty: 'Psychiatry',
+      credentials: 'MD (Psychiatry)',
+      gender: 'M',
+      firstNames: ['Dr. Sameer', 'Dr. Nikhil', 'Dr. Gaurav', 'Dr. Tarun', 'Dr. Siddharth', 'Dr. Rohan'],
+      lastNames: ['Kulkarni', 'Mehta', 'Sastry', 'Sinha', 'Banerjee', 'Rao'],
+      bioTemplate: 'Psychiatrist at {hospital} in {city}, supporting working adults and students navigating anxiety disorders, burnout recovery, mood balance, and chronic insomnia.',
+      focusAreas: ['Anxiety Recovery', 'Stress Burnout', 'Sleep Wellness', 'Mood Balance'],
+      careStyle: 'Judgment-free, attentive listening that respects personal pacing and minimizes unnecessary medication.',
+      education: 'NIMHANS Psychiatry',
+    },
+    {
+      specialty: 'Psychiatry',
+      credentials: 'MD, DPM (Psychiatry)',
+      gender: 'F',
+      firstNames: ['Dr. Shalini', 'Dr. Amrita', 'Dr. Vidya', 'Dr. Tanya', 'Dr. Deepa', 'Dr. Kavita'],
+      lastNames: ['Menon', 'Kapoor', 'Deshmukh', 'Verma', 'Chatterjee', 'Patel'],
+      bioTemplate: 'Behavioral health specialist at {hospital} in {city}, combining cognitive behavioral strategies with careful medical support for panic care, adult ADHD, and sleep restoration.',
+      focusAreas: ['Adult ADHD', 'Panic & Phobias', 'CBT Integration', 'Circadian Sleep'],
+      careStyle: 'Warm, structured dialogue centered on patient agency and steady everyday resilience.',
+      education: 'IHBAS · New Delhi',
+    },
+  ],
+};
+
+function createUniqueHospitalDoctor(params: {
+  id: string;
+  branch: ClinicLocation;
+  specialty: Specialty;
+  seed: number;
+  docIndex: number;
+  usedNames: Set<string>;
+  defaultLanguages: string[];
+}): Doctor {
+  const archetypes = SPECIALTY_ARCHETYPES[params.specialty];
+  const arch = archetypes[(params.seed + params.docIndex) % archetypes.length];
+  const pick = (params.seed + params.docIndex * 31) >>> 0;
+
+  let fullName = '';
+  for (let attempt = 0; attempt < arch.firstNames.length * arch.lastNames.length; attempt++) {
+    const fIdx = (pick + attempt) % arch.firstNames.length;
+    const lIdx = ((pick >> 2) + Math.floor(attempt / arch.firstNames.length) + attempt) % arch.lastNames.length;
+    const candidate = `${arch.firstNames[fIdx]} ${arch.lastNames[lIdx]}`;
+    if (!params.usedNames.has(candidate)) {
+      fullName = candidate;
+      params.usedNames.add(candidate);
+      break;
+    }
+  }
+  if (!fullName) {
+    fullName = `${arch.firstNames[pick % arch.firstNames.length]} ${arch.lastNames[(pick >> 2) % arch.lastNames.length]}`;
+  }
+
+  const offersTelehealth = (params.docIndex + params.seed) % 4 !== 3;
+  const baseFee = 85 + (((pick + params.docIndex * 11) % 8) * 10);
+  const portraitPool = arch.gender === 'F' ? PORTRAIT_FEMALE : PORTRAIT_MALE;
+  const photoUrl = (params.docIndex % 5 !== 4)
+    ? portraitPool[(pick + params.docIndex) % portraitPool.length]
+    : '';
+
+  return makeCityDoc({
+    id: params.id,
+    name: fullName,
+    credentials: arch.credentials,
+    specialty: params.specialty,
+    hospitalId: params.branch.id,
+    hospitalIds: [params.branch.id],
+    branch: params.branch.name,
+    branchAddress: params.branch.address,
+    cityName: params.branch.cityName,
+    experienceYears: 7 + ((pick + params.docIndex * 3) % 14),
+    rating: Number((4.7 + (((pick + params.docIndex) % 4) * 0.1)).toFixed(1)),
+    reviewCount: 78 + ((pick + params.docIndex * 29) % 210),
+    consultationFee: baseFee,
+    telehealthFee: Math.max(60, baseFee - 20),
+    modes: offersTelehealth ? ['In-Clinic', 'Telehealth'] : ['In-Clinic'],
+    telehealthNationwide: offersTelehealth,
+    photoUrl,
+    bio: arch.bioTemplate
+      .replace(/\{city\}/g, params.branch.cityName)
+      .replace(/\{hospital\}/g, params.branch.shortName),
+    focusAreas: arch.focusAreas,
+    careStyle: arch.careStyle,
+    education: arch.education,
+    languages: params.defaultLanguages,
+    slotIndex: params.docIndex,
+  });
+}
+
+function enrichCityNetwork(network: CityNetworkData): CityNetworkData {
+  const branchByName = new Map<string, ClinicLocation>(
+    network.branches.map((b) => [b.name, b])
+  );
+
+  const usedNames = new Set<string>(network.doctors.map((d) => d.name));
+  const defaultLanguages =
+    network.cityId === 'sf'
+      ? ['English', 'Spanish']
+      : network.cityId === 'chennai'
+        ? ['English', 'Tamil']
+        : network.cityId === 'hyderabad' ||
+            network.cityId === 'visakhapatnam' ||
+            network.cityId === 'vijayawada'
+          ? ['English', 'Telugu', 'Hindi']
+          : network.cityId === 'bengaluru'
+            ? ['English', 'Kannada', 'Hindi']
+            : network.cityId === 'mumbai'
+              ? ['English', 'Hindi', 'Marathi']
+              : ['English', 'Hindi'];
+
+  const linkedCuratedDoctors: Doctor[] = network.doctors.map((doc) => {
+    const primary = branchByName.get(doc.branch) ?? network.branches[0];
+    return {
+      ...doc,
+      hospitalId: primary.id,
+      hospitalIds: [primary.id],
+      secondaryBranch: undefined,
+    };
+  });
+
+  const extraBranchDoctors: Doctor[] = [];
+  const citySeed = hashString(network.cityId);
+
+  network.branches.forEach((branch, bIdx) => {
+    const existingAtBranch = linkedCuratedDoctors.filter((d) =>
+      d.hospitalIds.includes(branch.id)
+    );
+    const targetCount = 3 + ((citySeed + bIdx) % 2); // 3 or 4 doctors per preset hospital
+    const needed = Math.max(0, targetCount - existingAtBranch.length);
+
+    const existingSpecs = new Set(existingAtBranch.map((d) => d.specialty));
+    const missingDepts = branch.departments.filter((dept) => !existingSpecs.has(dept));
+
+    for (let i = 0; i < needed; i++) {
+      const specialty =
+        missingDepts[i] ?? branch.departments[(bIdx + i) % branch.departments.length];
+      extraBranchDoctors.push(
+        createUniqueHospitalDoctor({
+          id: `${branch.id}-staff-${i + 1}`,
+          branch,
+          specialty,
+          seed: citySeed + bIdx * 97,
+          docIndex: existingAtBranch.length + i,
+          usedNames,
+          defaultLanguages,
+        })
+      );
+    }
+  });
+
+  return {
+    ...network,
+    doctors: [...linkedCuratedDoctors, ...extraBranchDoctors],
+  };
+}
+
+export const CITY_NETWORKS: Record<Exclude<CityHubId, 'custom'>, CityNetworkData> = {
+  hyderabad: enrichCityNetwork(RAW_CITY_NETWORKS.hyderabad),
+  bengaluru: enrichCityNetwork(RAW_CITY_NETWORKS.bengaluru),
+  mumbai: enrichCityNetwork(RAW_CITY_NETWORKS.mumbai),
+  delhi: enrichCityNetwork(RAW_CITY_NETWORKS.delhi),
+  chennai: enrichCityNetwork(RAW_CITY_NETWORKS.chennai),
+  visakhapatnam: enrichCityNetwork(RAW_CITY_NETWORKS.visakhapatnam),
+  vijayawada: enrichCityNetwork(RAW_CITY_NETWORKS.vijayawada),
+  sf: enrichCityNetwork(RAW_CITY_NETWORKS.sf),
+};
 
 export function generateDynamicCityNetwork(location: UserLocation): {
   branches: ClinicLocation[];
@@ -2123,7 +2506,7 @@ export function generateDynamicCityNetwork(location: UserLocation): {
   const seedKey = `${cleanCity.toLowerCase()}__${location.lat.toFixed(2)}__${location.lng.toFixed(2)}`;
   const baseSeed = hashString(seedKey);
 
-  // Place 5 distinct clinics deterministically between ~1.2 km and ~13.8 km around user coordinates
+  // Place 5 distinct clinics deterministically between ~1.4 km and ~13.8 km around user coordinates
   const ringDistancesKm = [1.4, 3.2, 5.8, 9.1, 13.4];
   const bearingsDeg = [25, 115, 205, 290, 345];
 
@@ -2167,43 +2550,26 @@ export function generateDynamicCityNetwork(location: UserLocation): {
     };
   });
 
-  const doctors: Doctor[] = CUSTOM_DOC_TEMPLATES.map((tpl, idx) => {
-    const pick = (baseSeed + idx * 17) >>> 0;
-    const first = tpl.firstNames[pick % tpl.firstNames.length].replace('Dr.Sameer', 'Dr. Sameer');
-    const last = tpl.lastNames[(pick >> 2) % tpl.lastNames.length];
-    const fullName = `${first} ${last}`;
+  // Dynamically generate 3-4 unique doctors specifically assigned to each hospital's ID, departments, and address
+  const usedNames = new Set<string>();
+  const doctors: Doctor[] = [];
 
-    const primaryBranch = branches[idx % branches.length];
-    const secondaryBranch =
-      idx % 3 === 0 ? branches[(idx + 1) % branches.length] : undefined;
-
-    const offersTelehealth = idx % 4 !== 3;
-    const baseFee = 80 + ((pick % 7) * 10);
-    const portraitPool = tpl.gender === 'F' ? PORTRAIT_FEMALE : PORTRAIT_MALE;
-    const photoUrl = idx < 7 ? portraitPool[idx % portraitPool.length] : '';
-
-    return makeCityDoc({
-      id: `custom-doc-${baseSeed}-${idx}`,
-      name: fullName,
-      credentials: tpl.credentials,
-      specialty: tpl.specialty,
-      branch: primaryBranch.name,
-      secondaryBranch: secondaryBranch?.name,
-      branchAddress: primaryBranch.address,
-      cityName: cleanCity,
-      experienceYears: 7 + (pick % 13),
-      rating: Number((4.7 + ((pick % 4) * 0.1)).toFixed(1)),
-      reviewCount: 85 + (pick % 190),
-      consultationFee: baseFee,
-      telehealthFee: Math.max(60, baseFee - 20),
-      modes: offersTelehealth ? ['In-Clinic', 'Telehealth'] : ['In-Clinic'],
-      telehealthNationwide: offersTelehealth,
-      photoUrl,
-      bio: tpl.bioTemplate.replace(/\{city\}/g, cleanCity),
-      education: tpl.education,
-      languages: ['English', 'Hindi'],
-      slotIndex: idx,
-    });
+  branches.forEach((branch, bIdx) => {
+    const doctorsForBranch = 3 + ((baseSeed + bIdx) % 2); // 3 or 4 doctors strictly assigned per hospital
+    for (let dIdx = 0; dIdx < doctorsForBranch; dIdx++) {
+      const specialty = branch.departments[dIdx % branch.departments.length];
+      doctors.push(
+        createUniqueHospitalDoctor({
+          id: `custom-doc-${baseSeed}-${bIdx}-${dIdx}`,
+          branch,
+          specialty,
+          seed: baseSeed + bIdx * 131,
+          docIndex: dIdx,
+          usedNames,
+          defaultLanguages: ['English', 'Hindi'],
+        })
+      );
+    }
   });
 
   return { branches, doctors };

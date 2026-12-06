@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react';
 import {
   Building2,
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   ExternalLink,
   FileText,
   Navigation,
@@ -23,6 +25,7 @@ import {
   formatReadableDate,
   formatSlotForTimezone,
   getDirectionsUrl,
+  getVirtualMeetingLink,
 } from '../utils/dateUtils';
 import { SPECIALTY_THEMES } from '../utils/specialtyTheme';
 import { DoctorAvatar } from './DoctorAvatar';
@@ -79,6 +82,7 @@ export function MyAppointmentsView({
   const [confirmingCancelId, setConfirmingCancelId] = useState<string | null>(
     null
   );
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const counts = useMemo(() => {
     return {
@@ -328,10 +332,43 @@ export function MyAppointmentsView({
                           </span>
                         </div>
 
-                        {!isTelehealth && branchInfo && (
+                        {!isTelehealth && branchInfo ? (
                           <p className="text-xs text-slate-500">
                             Clinic Address: {branchInfo.address}
                           </p>
+                        ) : (
+                          isTelehealth &&
+                          apt.status === 'Upcoming' && (
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <span className="text-slate-500">Meeting Link:</span>
+                              <span className="font-mono font-medium text-violet-800">
+                                {getVirtualMeetingLink(apt.referenceId)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(
+                                    getVirtualMeetingLink(apt.referenceId)
+                                  );
+                                  setCopiedId(apt.id);
+                                  window.setTimeout(() => setCopiedId(null), 1800);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 hover:bg-violet-100 font-semibold transition-colors"
+                              >
+                                {copiedId === apt.id ? (
+                                  <>
+                                    <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                                    Copied
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" aria-hidden="true" />
+                                    Copy
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )
                         )}
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">

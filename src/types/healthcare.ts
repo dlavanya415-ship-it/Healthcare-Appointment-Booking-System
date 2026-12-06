@@ -40,6 +40,8 @@ export interface Doctor {
   name: string;
   credentials: string;
   specialty: Specialty;
+  hospitalId: string;
+  hospitalIds: string[];
   branch: ClinicBranch;
   secondaryBranch?: ClinicBranch;
   branchAddress: string;
@@ -53,6 +55,9 @@ export interface Doctor {
   telehealthNationwide: boolean;
   photoUrl: string;
   bio: string;
+  focusAreas: string[];
+  careStyle: string;
+  consultationHours: string;
   education: string;
   languages: string[];
   weeklySchedule: WeeklyScheduleItem[];
@@ -126,6 +131,7 @@ export interface ClinicLocation {
 export interface UserLocation {
   label: string;
   cityName: string;
+  stateName?: string;
   areaCode: string;
   cityId: CityHubId;
   lat: number;

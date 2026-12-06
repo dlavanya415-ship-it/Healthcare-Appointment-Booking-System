@@ -37,8 +37,12 @@ import { DoctorAvatar } from './DoctorAvatar';
 interface ClinicMapViewProps {
   doctors: Doctor[];
   activeBranches: ClinicLocation[];
+  selectedHospitalId?: string | 'All';
+  onSelectHospital?: (hospitalId: string | 'All') => void;
+  onViewHospitalDoctors?: (hospitalId: string) => void;
   userLocation: UserLocation;
   radiusKm: number;
+  onUpdateRadiusKm?: (km: number) => void;
   timezoneId: string;
   showTimezoneConverted: boolean;
   onUpdateLocation: (loc: UserLocation) => void;
@@ -80,15 +84,16 @@ function buildUserDivIcon(label: string): L.DivIcon {
   const safeShort = label.replace(/[<>&"']/g, '').slice(0, 26);
   return L.divIcon({
     className: 'leaflet-div-icon',
-    iconSize: [140, 44],
-    iconAnchor: [70, 22],
+    iconSize: [152, 48],
+    iconAnchor: [76, 22],
     popupAnchor: [0, -18],
     html: `
       <div style="display:flex;flex-direction:column;align-items:center;pointer-events:auto;">
-        <div style="width:28px;height:28px;border-radius:9999px;background:rgba(79,70,229,0.22);display:flex;align-items:center;justify-content:center;border:1.5px solid rgba(79,70,229,0.5);">
-          <div style="width:13px;height:13px;border-radius:9999px;background:#4F46E5;border:2.5px solid #ffffff;box-shadow:0 2px 6px rgba(15,23,42,0.35);"></div>
+        <div style="position:relative;width:30px;height:30px;display:flex;align-items:center;justify-content:center;">
+          <span class="mediconnect-user-pulse" style="position:absolute;inset:0;border-radius:9999px;background:rgba(37,99,235,0.38);"></span>
+          <span style="position:relative;width:14px;height:14px;border-radius:9999px;background:#2563EB;border:2.5px solid #ffffff;box-shadow:0 2px 8px rgba(37,99,235,0.5);"></span>
         </div>
-        <span style="margin-top:2px;padding:2px 8px;border-radius:9999px;background:#0F172A;color:#FFFFFF;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.25);">
+        <span style="margin-top:2px;padding:2px 8px;border-radius:9999px;background:#1E3A8A;color:#FFFFFF;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.28);">
           You Are Here${safeShort ? ` · ${safeShort}` : ''}
         </span>
       </div>
@@ -108,19 +113,21 @@ function buildHospitalDivIcon(
   const textColor = isSelected ? '#FFFFFF' : '#0F172A';
   const subColor = isSelected ? 'rgba(255,255,255,0.9)' : '#475569';
   const borderColor = isSelected ? '#FFFFFF' : hex;
+  const badgeBg = isSelected ? '#FFFFFF' : hex;
+  const badgeColor = isSelected ? hex : '#FFFFFF';
   const ringShadow = isSelected
     ? `0 0 0 4px ${hex}40, 0 8px 18px rgba(15,23,42,0.25)`
     : '0 4px 12px rgba(15,23,42,0.16)';
 
   return L.divIcon({
     className: 'leaflet-div-icon',
-    iconSize: [152, 42],
-    iconAnchor: [76, 38],
-    popupAnchor: [0, -34],
+    iconSize: [164, 44],
+    iconAnchor: [82, 40],
+    popupAnchor: [0, -36],
     html: `
       <div style="display:flex;flex-direction:column;align-items:center;cursor:pointer;">
         <div style="background:${bg};color:${textColor};border:2px solid ${borderColor};border-radius:12px;padding:4px 9px;box-shadow:${ringShadow};display:flex;align-items:center;gap:6px;white-space:nowrap;transition:transform 150ms;">
-          <span style="width:9px;height:9px;border-radius:9999px;background:${isSelected ? '#FFFFFF' : hex};flex-shrink:0;"></span>
+          <span style="width:18px;height:18px;border-radius:6px;background:${badgeBg};color:${badgeColor};display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:900;line-height:1;flex-shrink:0;">+</span>
           <div style="line-height:1.15;text-align:left;">
             <div style="font-size:11px;font-weight:700;">${safeName}</div>
             <div style="font-size:10px;font-weight:600;color:${subColor};font-variant-numeric:tabular-nums;">${distText}</div>
@@ -132,11 +139,17 @@ function buildHospitalDivIcon(
   });
 }
 
+const RADIUS_STEPS = [2, 5, 10, 25];
+
 export function ClinicMapView({
   doctors,
   activeBranches,
+  selectedHospitalId = 'All',
+  onSelectHospital,
+  onViewHospitalDoctors,
   userLocation,
   radiusKm,
+  onUpdateRadiusKm,
   timezoneId,
   showTimezoneConverted,
   onUpdateLocation,
@@ -150,9 +163,13 @@ export function ClinicMapView({
     );
   }, [activeBranches, getDistanceToBranchKm]);
 
-  const [selectedBranchName, setSelectedBranchName] = useState<ClinicBranch>(
-    sortedBranches[0]?.name ?? ''
-  );
+  const [selectedBranchName, setSelectedBranchName] = useState<ClinicBranch>(() => {
+    if (selectedHospitalId && selectedHospitalId !== 'All') {
+      const match = activeBranches.find((b) => b.id === selectedHospitalId);
+      if (match) return match.name;
+    }
+    return sortedBranches[0]?.name ?? '';
+  });
   const [isWatchingGps, setIsWatchingGps] = useState(false);
   const [gpsStatusMsg, setGpsStatusMsg] = useState<string | null>(null);
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
@@ -175,28 +192,38 @@ export function ClinicMapView({
   getNextSlotsRef.current = getNextAvailableSlots;
   const onUpdateLocationRef = useRef(onUpdateLocation);
   onUpdateLocationRef.current = onUpdateLocation;
+  const onSelectHospitalRef = useRef(onSelectHospital);
+  onSelectHospitalRef.current = onSelectHospital;
+  const onViewHospitalDoctorsRef = useRef(onViewHospitalDoctors);
+  onViewHospitalDoctorsRef.current = onViewHospitalDoctors;
 
   useEffect(() => {
+    if (selectedHospitalId && selectedHospitalId !== 'All') {
+      const match = activeBranches.find((b) => b.id === selectedHospitalId);
+      if (match && match.name !== selectedBranchName) {
+        setSelectedBranchName(match.name);
+        return;
+      }
+    }
     if (
       sortedBranches.length > 0 &&
       !sortedBranches.some((b) => b.name === selectedBranchName)
     ) {
       setSelectedBranchName(sortedBranches[0].name);
     }
-  }, [selectedBranchName, sortedBranches]);
+  }, [activeBranches, selectedBranchName, selectedHospitalId, sortedBranches]);
 
   const selectedBranch: ClinicLocation | undefined =
+    (selectedHospitalId && selectedHospitalId !== 'All'
+      ? activeBranches.find((b) => b.id === selectedHospitalId)
+      : undefined) ??
     activeBranches.find((b) => b.name === selectedBranchName) ??
     sortedBranches[0];
 
   const branchDoctors = useMemo(
     () =>
       selectedBranch
-        ? doctors.filter(
-            (d) =>
-              d.branch === selectedBranch.name ||
-              d.secondaryBranch === selectedBranch.name
-          )
+        ? doctors.filter((d) => d.hospitalId === selectedBranch.id)
         : [],
     [doctors, selectedBranch]
   );
@@ -260,10 +287,10 @@ export function ClinicMapView({
     // 1. Radius circle around current position
     const radiusCircle = L.circle([userLocation.lat, userLocation.lng], {
       radius: radiusKm * 1000,
-      color: '#4F46E5',
+      color: '#2563EB',
       weight: 2,
       dashArray: '6 6',
-      fillColor: '#0D9488',
+      fillColor: '#3B82F6',
       fillOpacity: 0.08,
     }).addTo(group);
 
@@ -280,14 +307,17 @@ export function ClinicMapView({
     userTitle.textContent = 'You Are Here';
     const userLocLine = document.createElement('div');
     userLocLine.className = 'text-slate-700 font-medium';
-    userLocLine.textContent = `${userLocation.label} (${userLocation.areaCode})`;
+    userLocLine.textContent =
+      userLocation.source === 'gps'
+        ? `Detected: ${userLocation.label} (${userLocation.areaCode})`
+        : `${userLocation.label} (${userLocation.areaCode})`;
     const userMetaLine = document.createElement('div');
     userMetaLine.className = 'text-[11px] text-slate-500 tabular-nums';
-    userMetaLine.textContent = `${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)} · ${
+    userMetaLine.textContent = `${userLocation.lat.toFixed(5)}, ${userLocation.lng.toFixed(5)} · ${
       isWatchingGps
         ? 'Live GPS Watch Active'
         : userLocation.source === 'gps'
-          ? 'GPS Coordinates'
+          ? 'Live GPS Coordinates'
           : userLocation.source === 'demo'
             ? 'Demo Location'
             : 'Manual Search'
@@ -302,9 +332,7 @@ export function ClinicMapView({
       const isSelected = selectedBranch?.name === branch.name;
       const hex = getPinHex(branch.colorIndex, branch.name);
       const openStatus = getClinicOpenStatus(branch.hours);
-      const docsAtBranch = doctors.filter(
-        (d) => d.branch === branch.name || d.secondaryBranch === branch.name
-      );
+      const docsAtBranch = doctors.filter((d) => d.hospitalId === branch.id);
 
       const marker = L.marker([branch.lat, branch.lng], {
         icon: buildHospitalDivIcon(branch.shortName, dist, hex, isSelected),
@@ -313,12 +341,13 @@ export function ClinicMapView({
 
       marker.on('click', () => {
         setSelectedBranchName(branch.name);
+        onSelectHospitalRef.current?.(branch.id);
       });
 
-      // Build safe DOM popup with distance, open/24h status, doctor selector, and Book Appointment button
+      // Build safe DOM popup with distance, 24/7 or open status, and "View Doctors" button
       const popupEl = document.createElement('div');
       popupEl.style.fontFamily = 'DM Sans, system-ui, sans-serif';
-      popupEl.style.minWidth = '240px';
+      popupEl.style.minWidth = '235px';
 
       const badgesRow = document.createElement('div');
       badgesRow.style.display = 'flex';
@@ -332,7 +361,7 @@ export function ClinicMapView({
         'padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:700;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;';
 
       const statusBadge = document.createElement('span');
-      statusBadge.textContent = openStatus.statusLabel;
+      statusBadge.textContent = openStatus.is24Hours ? '24/7 Open' : openStatus.statusLabel;
       statusBadge.style.cssText = openStatus.is24Hours
         ? 'padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:700;background:#EEF2FF;color:#4338CA;border:1px solid #C7D2FE;'
         : openStatus.isOpen
@@ -351,67 +380,30 @@ export function ClinicMapView({
       addrEl.style.cssText =
         'font-size:11px;color:#475569;margin-top:3px;line-height:1.35;';
 
-      popupEl.append(badgesRow, titleEl, addrEl);
+      const countLine = document.createElement('div');
+      countLine.textContent = `${docsAtBranch.length} ${
+        docsAtBranch.length === 1 ? 'specialist' : 'specialists'
+      } practicing here`;
+      countLine.style.cssText =
+        'font-size:11px;font-weight:600;color:#4338CA;margin-top:6px;';
 
-      if (docsAtBranch.length > 0) {
-        const docBox = document.createElement('div');
-        docBox.style.cssText =
-          'margin-top:9px;padding-top:8px;border-top:1px solid #E2E8F0;';
+      const actionWrap = document.createElement('div');
+      actionWrap.style.cssText =
+        'margin-top:9px;padding-top:8px;border-top:1px solid #E2E8F0;display:flex;gap:6px;';
 
-        let chosenDoc: Doctor = docsAtBranch[0];
+      const viewDoctorsBtn = document.createElement('button');
+      viewDoctorsBtn.type = 'button';
+      viewDoctorsBtn.textContent = 'View Doctors';
+      viewDoctorsBtn.style.cssText = `flex:1;padding:8px 12px;border:none;border-radius:10px;background:${hex};color:#FFFFFF;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 2px 8px rgba(15,23,42,0.18);`;
+      viewDoctorsBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        setSelectedBranchName(branch.name);
+        onSelectHospitalRef.current?.(branch.id);
+        onViewHospitalDoctorsRef.current?.(branch.id);
+      });
 
-        if (docsAtBranch.length > 1) {
-          const labelEl = document.createElement('label');
-          labelEl.textContent = 'Select Doctor at Clinic';
-          labelEl.style.cssText =
-            'display:block;font-size:10px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;';
-
-          const selectEl = document.createElement('select');
-          selectEl.style.cssText =
-            'width:100%;height:30px;padding:0 8px;border-radius:8px;border:1px solid #CBD5E1;font-size:11px;font-weight:600;color:#0F172A;background:#F8FAFC;margin-bottom:8px;';
-
-          docsAtBranch.forEach((doc) => {
-            const opt = document.createElement('option');
-            opt.value = doc.id;
-            opt.textContent = `${doc.name} (${doc.specialty}) · $${doc.consultationFee}`;
-            selectEl.appendChild(opt);
-          });
-
-          selectEl.addEventListener('change', (e) => {
-            const targetId = (e.target as HTMLSelectElement).value;
-            const found = docsAtBranch.find((d) => d.id === targetId);
-            if (found) chosenDoc = found;
-          });
-
-          docBox.append(labelEl, selectEl);
-        } else {
-          const singleDocEl = document.createElement('div');
-          singleDocEl.textContent = `${chosenDoc.name} · ${chosenDoc.specialty} ($${chosenDoc.consultationFee})`;
-          singleDocEl.style.cssText =
-            'font-size:11px;font-weight:600;color:#1E293B;margin-bottom:8px;';
-          docBox.appendChild(singleDocEl);
-        }
-
-        const bookBtn = document.createElement('button');
-        bookBtn.type = 'button';
-        bookBtn.textContent = 'Book Appointment';
-        bookBtn.style.cssText = `width:100%;padding:8px 12px;border:none;border-radius:10px;background:${hex};color:#FFFFFF;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 2px 8px rgba(15,23,42,0.18);`;
-        bookBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          setSelectedBranchName(branch.name);
-          const nextSlot = getNextSlotsRef.current(chosenDoc.id, 1, 'In-Clinic')[0];
-          onOpenBookingRef.current(chosenDoc, nextSlot, 'In-Clinic', branch.name);
-        });
-
-        docBox.appendChild(bookBtn);
-        popupEl.appendChild(docBox);
-      } else {
-        const emptyEl = document.createElement('div');
-        emptyEl.textContent = 'No doctors match active filters here.';
-        emptyEl.style.cssText =
-          'margin-top:8px;padding-top:8px;border-top:1px solid #E2E8F0;font-size:11px;color:#64748B;';
-        popupEl.appendChild(emptyEl);
-      }
+      actionWrap.appendChild(viewDoctorsBtn);
+      popupEl.append(badgesRow, titleEl, addrEl, countLine, actionWrap);
 
       marker.bindPopup(popupEl, { maxWidth: 290 });
       branchMarkersRef.current[branch.name] = marker;
@@ -484,18 +476,18 @@ export function ClinicMapView({
             watchTimeoutRef.current = null;
           }
 
-          const lat = Number(pos.coords.latitude.toFixed(4));
-          const lng = Number(pos.coords.longitude.toFixed(4));
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
 
           const prevGeo = lastGeocodedCoordsRef.current;
           const movedFar =
-            !prevGeo || calculateDistanceKm(prevGeo.lat, prevGeo.lng, lat, lng) >= 0.4;
+            !prevGeo || calculateDistanceKm(prevGeo.lat, prevGeo.lng, lat, lng) >= 0.3;
 
           if (movedFar) {
             lastGeocodedCoordsRef.current = { lat, lng };
             const resolved = await reverseGeocodeCoords(lat, lng);
             onUpdateLocationRef.current(resolved);
-            setGpsStatusMsg(`Live GPS active: ${resolved.label}`);
+            setGpsStatusMsg(`Detected: ${resolved.label}`);
           } else {
             onUpdateLocationRef.current({
               ...userLocation,
@@ -509,24 +501,28 @@ export function ClinicMapView({
           stopLiveWatch();
           if (err.code === err.PERMISSION_DENIED) {
             setGpsErrorMsg(
-              'GPS permission blocked or denied — using current fallback location. Search any city or PIN below.'
+              `Location permission denied or blocked in preview${err.message ? ` (${err.message})` : ''}. Search any city, area, or PIN code below.`
+            );
+          } else if (err.code === err.TIMEOUT) {
+            setGpsErrorMsg(
+              'Live GPS timed out waiting for coordinates. Enter your city, area, or PIN code below.'
             );
           } else {
             setGpsErrorMsg(
-              'Unable to track live GPS movement — use the city/PIN search below.'
+              `Unable to track live GPS movement${err.message ? ` (${err.message})` : ''} — use the city/PIN search below.`
             );
           }
         },
         {
-          enableHighAccuracy: false,
-          timeout: 8000,
-          maximumAge: 15000,
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 5000,
         }
       );
     } catch {
       stopLiveWatch();
       setGpsErrorMsg(
-        'Live GPS blocked by browser preview — enter a city or PIN code below.'
+        'Live GPS blocked by browser preview — enter a city, area, or PIN code below.'
       );
     }
   };
@@ -544,6 +540,7 @@ export function ClinicMapView({
 
   const handleFocusBranchOnMap = (branch: ClinicLocation) => {
     setSelectedBranchName(branch.name);
+    onSelectHospital?.(branch.id);
     const map = mapInstanceRef.current;
     const marker = branchMarkersRef.current[branch.name];
     if (map) {
@@ -581,6 +578,7 @@ export function ClinicMapView({
               Live Hospital & Clinic Map (OpenStreetMap)
             </h2>
             <p className="text-xs text-slate-600 truncate tabular-nums">
+              {userLocation.source === 'gps' ? 'Detected: ' : ''}
               {userLocation.label} ({userLocation.areaCode}) · {radiusKm} km radius ·{' '}
               {activeBranches.length}{' '}
               {activeBranches.length === 1 ? 'clinic' : 'clinics'}
@@ -588,6 +586,29 @@ export function ClinicMapView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onUpdateRadiusKm && (
+              <div
+                role="group"
+                aria-label="Map distance radius"
+                className="inline-flex items-center p-0.5 bg-white border border-indigo-200 rounded-xl"
+              >
+                {RADIUS_STEPS.map((km) => (
+                  <button
+                    key={km}
+                    type="button"
+                    onClick={() => onUpdateRadiusKm(km)}
+                    className={`px-2.5 py-1 text-[11px] font-bold rounded-lg tabular-nums transition-colors ${
+                      radiusKm === km
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-600 hover:text-indigo-700'
+                    }`}
+                  >
+                    {km} km
+                  </button>
+                ))}
+              </div>
+            )}
+
             <button
               type="button"
               onClick={handleToggleLiveWatch}
@@ -679,12 +700,14 @@ export function ClinicMapView({
           {/* Compact Map Legend */}
           <div className="absolute top-3 right-3 z-[400] px-3 py-1.5 rounded-xl bg-white/95 border border-indigo-100 shadow-sm text-[11px] text-slate-700 flex items-center gap-3 backdrop-blur-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold">
-              <span className="w-2.5 h-2.5 rounded-full bg-indigo-600" />
+              <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
               You
             </span>
             <span className="inline-flex items-center gap-1.5 font-semibold">
-              <span className="w-2.5 h-2.5 rounded-full bg-teal-600" />
-              Clinics ({activeBranches.length})
+              <span className="w-3.5 h-3.5 rounded bg-teal-600 text-white inline-flex items-center justify-center text-[10px] font-bold leading-none">
+                +
+              </span>
+              Hospitals ({activeBranches.length})
             </span>
             <span className="tabular-nums text-slate-500">
               {radiusKm} km ring
@@ -790,9 +813,20 @@ export function ClinicMapView({
             })()}
 
             <div className="space-y-3">
-              <h4 className="font-display text-xs font-bold text-slate-500 uppercase tracking-wider">
-                Quick-Book at {selectedBranch.shortName}
-              </h4>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-display text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Doctors at {selectedBranch.shortName} ({branchDoctors.length})
+                </h4>
+                {onViewHospitalDoctors && (
+                  <button
+                    type="button"
+                    onClick={() => onViewHospitalDoctors(selectedBranch.id)}
+                    className="text-xs font-semibold text-indigo-700 hover:text-indigo-900 underline underline-offset-2"
+                  >
+                    Filter Doctor Directory
+                  </button>
+                )}
+              </div>
 
               {branchDoctors.length === 0 ? (
                 <p className="text-sm text-slate-500 py-4">

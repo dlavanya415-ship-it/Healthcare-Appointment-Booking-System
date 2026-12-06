@@ -10,9 +10,13 @@ interface NominatimAddress {
   suburb?: string;
   neighbourhood?: string;
   quarter?: string;
+  residential?: string;
+  city_district?: string;
+  road?: string;
   county?: string;
   state_district?: string;
   state?: string;
+  country?: string;
   postcode?: string;
 }
 
@@ -23,8 +27,13 @@ interface NominatimResult {
   address?: NominatimAddress;
 }
 
-const CITY_CENTERS: { cityId: Exclude<CityHubId, 'custom'>; cityName: string; lat: number; lng: number }[] = [
-  { cityId: 'hyderabad', cityName: 'Hyderabad', lat: 17.425, lng: 78.42 },
+const CITY_CENTERS: {
+  cityId: Exclude<CityHubId, 'custom'>;
+  cityName: string;
+  lat: number;
+  lng: number;
+}[] = [
+  { cityId: 'hyderabad', cityName: 'Hyderabad', lat: 17.4352, lng: 78.4357 },
   { cityId: 'bengaluru', cityName: 'Bengaluru', lat: 12.96, lng: 77.64 },
   { cityId: 'mumbai', cityName: 'Mumbai', lat: 19.07, lng: 72.83 },
   { cityId: 'delhi', cityName: 'Delhi', lat: 28.61, lng: 77.21 },
@@ -37,24 +46,35 @@ const CITY_CENTERS: { cityId: Exclude<CityHubId, 'custom'>; cityName: string; la
 export function findNearestPresetHubWithinKm(
   lat: number,
   lng: number,
-  maxDistanceKm = 35
+  maxDistanceKm = 20
 ): Exclude<CityHubId, 'custom'> | null {
   let bestId: Exclude<CityHubId, 'custom'> | null = null;
   let minKm = Infinity;
   for (const hub of CITY_CENTERS) {
-    const d = calculateDistanceKm(lat, lng, hub.lat, hub.lng);
-    if (d < minKm && d <= maxDistanceKm) {
-      minKm = d;
+    const branches = CITY_NETWORKS[hub.cityId]?.branches ?? [];
+    const closestBranchKm = branches.reduce(
+      (min, b) => Math.min(min, calculateDistanceKm(lat, lng, b.lat, b.lng)),
+      Infinity
+    );
+    const centerKm = calculateDistanceKm(lat, lng, hub.lat, hub.lng);
+    const effectiveMin = Math.min(closestBranchKm, centerKm);
+    if (effectiveMin < minKm && effectiveMin <= maxDistanceKm) {
+      minKm = effectiveMin;
       bestId = hub.cityId;
     }
   }
   return bestId;
 }
 
-function extractCityAndArea(
+function extractAddressParts(
   addr: NominatimAddress | undefined,
   fallbackLabel: string
-): { cityName: string; areaName: string; postcode?: string } {
+): {
+  cityName: string;
+  areaName: string;
+  stateName: string;
+  postcode?: string;
+} {
   const cityRaw =
     addr?.city ||
     addr?.town ||
@@ -69,18 +89,45 @@ function extractCityAndArea(
     addr?.suburb ||
     addr?.neighbourhood ||
     addr?.quarter ||
+    addr?.residential ||
+    addr?.city_district ||
     '';
 
-  const cityName = cityRaw.trim();
-  const areaName = areaRaw.trim();
+  const stateRaw = addr?.state || addr?.country || '';
+
   return {
-    cityName,
-    areaName,
+    cityName: cityRaw.trim(),
+    areaName: areaRaw.trim(),
+    stateName: stateRaw.trim(),
     postcode: addr?.postcode?.trim(),
   };
 }
 
-async function fetchNominatimJSON<T>(url: string, timeoutMs = 5000): Promise<T | null> {
+function buildLocationDisplayLabel(
+  areaName: string,
+  cityName: string,
+  stateName: string
+): string {
+  const parts: string[] = [];
+  const pushUnique = (val: string) => {
+    const trimmed = val.trim();
+    if (!trimmed) return;
+    if (!parts.some((p) => p.toLowerCase() === trimmed.toLowerCase())) {
+      parts.push(trimmed);
+    }
+  };
+  pushUnique(areaName);
+  pushUnique(cityName);
+  if (parts.length < 3) {
+    pushUnique(stateName);
+  }
+  return parts.join(', ') || cityName;
+}
+
+async function fetchNominatimJSON<T>(
+  url: string,
+  timeoutMs = 6000
+): Promise<T | null> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -102,31 +149,30 @@ export async function reverseGeocodeCoords(
   lat: number,
   lng: number
 ): Promise<UserLocation> {
-  const roundedLat = Number(lat.toFixed(4));
-  const roundedLng = Number(lng.toFixed(4));
-  const nearHubId = findNearestPresetHubWithinKm(roundedLat, roundedLng, 35);
+  const preciseLat = Number(lat.toFixed(6));
+  const preciseLng = Number(lng.toFixed(6));
+  const nearHubId = findNearestPresetHubWithinKm(preciseLat, preciseLng, 20);
 
-  const url = `https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=${roundedLat}&lon=${roundedLng}`;
-  const data = await fetchNominatimJSON<NominatimResult>(url, 5000);
+  const url = `https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=${preciseLat}&lon=${preciseLng}`;
+  const data = await fetchNominatimJSON<NominatimResult>(url, 6000);
 
   if (data) {
-    const { cityName, areaName, postcode } = extractCityAndArea(
+    const { cityName, areaName, stateName, postcode } = extractAddressParts(
       data.address,
       nearHubId ? CITY_NETWORKS[nearHubId].cityName : 'Current GPS Area'
     );
-    const resolvedCity = nearHubId ? CITY_NETWORKS[nearHubId].cityName : cityName;
-    const label =
-      areaName && areaName.toLowerCase() !== resolvedCity.toLowerCase()
-        ? `${resolvedCity} · ${areaName}`
-        : resolvedCity;
+
+    const label = buildLocationDisplayLabel(areaName, cityName, stateName);
 
     return {
       label,
-      cityName: resolvedCity,
-      areaCode: postcode || `${roundedLat.toFixed(2)}, ${roundedLng.toFixed(2)}`,
+      cityName,
+      stateName: stateName || undefined,
+      areaCode:
+        postcode || `${preciseLat.toFixed(3)}, ${preciseLng.toFixed(3)}`,
       cityId: nearHubId ?? 'custom',
-      lat: roundedLat,
-      lng: roundedLng,
+      lat: preciseLat,
+      lng: preciseLng,
       source: 'gps',
     };
   }
@@ -134,25 +180,146 @@ export async function reverseGeocodeCoords(
   if (nearHubId) {
     const hubCity = CITY_NETWORKS[nearHubId].cityName;
     return {
-      label: `${hubCity} · GPS Location`,
+      label: `${hubCity} (${preciseLat.toFixed(3)}, ${preciseLng.toFixed(3)})`,
       cityName: hubCity,
-      areaCode: `${roundedLat.toFixed(2)}, ${roundedLng.toFixed(2)}`,
+      areaCode: `${preciseLat.toFixed(3)}, ${preciseLng.toFixed(3)}`,
       cityId: nearHubId,
-      lat: roundedLat,
-      lng: roundedLng,
+      lat: preciseLat,
+      lng: preciseLng,
       source: 'gps',
     };
   }
 
   return {
-    label: `Custom Area (${roundedLat.toFixed(2)}, ${roundedLng.toFixed(2)})`,
-    cityName: `Area ${roundedLat.toFixed(2)}`,
-    areaCode: `${roundedLat.toFixed(2)}, ${roundedLng.toFixed(2)}`,
+    label: `GPS Coordinates (${preciseLat.toFixed(3)}, ${preciseLng.toFixed(3)})`,
+    cityName: `Area ${preciseLat.toFixed(2)}, ${preciseLng.toFixed(2)}`,
+    areaCode: `${preciseLat.toFixed(3)}, ${preciseLng.toFixed(3)}`,
     cityId: 'custom',
-    lat: roundedLat,
-    lng: roundedLng,
+    lat: preciseLat,
+    lng: preciseLng,
     source: 'gps',
   };
+}
+
+export type GeolocationFailureCode =
+  | 'UNSUPPORTED'
+  | 'PERMISSION_DENIED'
+  | 'TIMEOUT'
+  | 'POSITION_UNAVAILABLE';
+
+export type LiveLocationResult =
+  | { ok: true; location: UserLocation }
+  | { ok: false; code: GeolocationFailureCode; reason: string };
+
+function getPositionOnce(
+  options: PositionOptions,
+  hardTimeoutMs: number
+): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject({ code: 3, message: 'Timed out waiting for browser location fix' });
+    }, hardTimeoutMs);
+
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(pos);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          reject(err);
+        },
+        options
+      );
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    }
+  });
+}
+
+export async function requestLiveBrowserLocation(): Promise<LiveLocationResult> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED',
+      reason:
+        'Browser geolocation is unavailable in this environment. Enter your city, area, or PIN code below.',
+    };
+  }
+
+  try {
+    const pos = await getPositionOnce(
+      { enableHighAccuracy: true, timeout: 9000, maximumAge: 0 },
+      9500
+    );
+    const location = await reverseGeocodeCoords(
+      pos.coords.latitude,
+      pos.coords.longitude
+    );
+    return { ok: true, location };
+  } catch (err) {
+    const geoErr = err as { code?: number; message?: string } | undefined;
+
+    if (geoErr?.code === 1) {
+      const detail = geoErr.message ? ` (${geoErr.message})` : '';
+      return {
+        ok: false,
+        code: 'PERMISSION_DENIED',
+        reason: `Location permission denied or blocked in preview${detail}. Type your city, area, or PIN code below or pick a city from the list.`,
+      };
+    }
+
+    // Retry once with standard network/Wi-Fi location if high-accuracy GPS timed out or was unavailable
+    try {
+      const fallbackPos = await getPositionOnce(
+        { enableHighAccuracy: false, timeout: 7000, maximumAge: 30000 },
+        7500
+      );
+      const location = await reverseGeocodeCoords(
+        fallbackPos.coords.latitude,
+        fallbackPos.coords.longitude
+      );
+      return { ok: true, location };
+    } catch (retryErr) {
+      const retryGeoErr = retryErr as
+        | { code?: number; message?: string }
+        | undefined;
+      if (retryGeoErr?.code === 1) {
+        return {
+          ok: false,
+          code: 'PERMISSION_DENIED',
+          reason:
+            'Location permission denied or blocked in preview. Type your city, area, or PIN code below or pick a city from the list.',
+        };
+      }
+      if (retryGeoErr?.code === 3 || geoErr?.code === 3) {
+        return {
+          ok: false,
+          code: 'TIMEOUT',
+          reason:
+            'Location request timed out before a fix was received. Enter your city, area, or PIN code below or choose a city from the dropdown.',
+        };
+      }
+      const detail = retryGeoErr?.message || geoErr?.message || '';
+      return {
+        ok: false,
+        code: 'POSITION_UNAVAILABLE',
+        reason: `Unable to determine live coordinates${detail ? ` (${detail})` : ''}. Enter your city, area, or PIN code below or choose a city.`,
+      };
+    }
+  }
 }
 
 function matchPresetQuery(raw: string): UserLocation | null {
@@ -234,7 +401,6 @@ function resolveManualLocationFallback(raw: string): UserLocation {
     };
   }
 
-  // Deterministic coordinates inside India (or near major corridor) for offline custom town/PIN
   const customLat = Number((15.8 + (hash % 120) * 0.09).toFixed(4));
   const customLng = Number((75.5 + ((hash * 13) % 100) * 0.08).toFixed(4));
   const displayCity = /^\d{5,6}$/.test(raw) ? `PIN ${raw} Area` : raw;
@@ -263,29 +429,28 @@ export async function forwardGeocodeQuery(
   const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=1&q=${encodeURIComponent(
     queryParam
   )}`;
-  const results = await fetchNominatimJSON<NominatimResult[]>(url, 5500);
+  const results = await fetchNominatimJSON<NominatimResult[]>(url, 6000);
 
   if (results && results.length > 0) {
     const top = results[0];
-    const lat = Number(parseFloat(top.lat).toFixed(4));
-    const lng = Number(parseFloat(top.lon).toFixed(4));
+    const lat = Number(parseFloat(top.lat).toFixed(6));
+    const lng = Number(parseFloat(top.lon).toFixed(6));
 
     if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
-      const nearHubId = findNearestPresetHubWithinKm(lat, lng, 35);
-      const { cityName, areaName, postcode } = extractCityAndArea(top.address, raw);
-      const resolvedCity = nearHubId
-        ? CITY_NETWORKS[nearHubId].cityName
-        : cityName || raw;
-      const label =
-        areaName && areaName.toLowerCase() !== resolvedCity.toLowerCase()
-          ? `${resolvedCity} · ${areaName}`
-          : resolvedCity;
+      const nearHubId = findNearestPresetHubWithinKm(lat, lng, 20);
+      const { cityName, areaName, stateName, postcode } = extractAddressParts(
+        top.address,
+        raw
+      );
+      const label = buildLocationDisplayLabel(areaName, cityName, stateName);
 
       return {
         label,
-        cityName: resolvedCity,
+        cityName,
+        stateName: stateName || undefined,
         areaCode:
-          postcode || (/^\d{5,6}$/.test(raw) ? raw : `${lat.toFixed(2)}, ${lng.toFixed(2)}`),
+          postcode ||
+          (/^\d{5,6}$/.test(raw) ? raw : `${lat.toFixed(3)}, ${lng.toFixed(3)}`),
         cityId: nearHubId ?? 'custom',
         lat,
         lng,

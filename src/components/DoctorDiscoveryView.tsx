@@ -38,11 +38,13 @@ import {
   formatDistanceLabel,
   formatReadableDate,
   formatSlotForTimezone,
+  getClinicOpenStatus,
   getTimezoneOption,
   TIMEZONE_OPTIONS,
 } from '../utils/dateUtils';
-import { forwardGeocodeQuery, reverseGeocodeCoords } from '../utils/geocoding';
-import { SPECIALTY_THEMES } from '../utils/specialtyTheme';
+import { forwardGeocodeQuery, requestLiveBrowserLocation } from '../utils/geocoding';
+import { getBranchPinColor, SPECIALTY_THEMES } from '../utils/specialtyTheme';
+import type { GeoNoticeState } from '../hooks/useHealthcareStore';
 import { ClinicMapView } from './ClinicMapView';
 import { DoctorAvatar } from './DoctorAvatar';
 
@@ -53,6 +55,8 @@ interface DoctorDiscoveryViewProps {
   branchesWithinRadius: ClinicLocation[];
   initialBranchFilter?: ClinicBranch | 'All';
   userLocation: UserLocation;
+  initialGeoLoading?: boolean;
+  initialGeoNotice?: GeoNoticeState | null;
   radiusKm: number;
   timezoneId: string;
   onUpdateLocation: (loc: UserLocation) => void;
@@ -87,6 +91,8 @@ export function DoctorDiscoveryView({
   branchesWithinRadius,
   initialBranchFilter = 'All',
   userLocation,
+  initialGeoLoading = false,
+  initialGeoNotice = null,
   radiusKm,
   timezoneId,
   onUpdateLocation,
@@ -102,11 +108,16 @@ export function DoctorDiscoveryView({
   const [selectedSpecialty, setSelectedSpecialty] = useState<Specialty | 'All'>('All');
   const [availability, setAvailability] = useState<AvailabilityFilter>('all');
   const [visitMode, setVisitMode] = useState<VisitModeFilter>('all');
-  const [selectedBranch, setSelectedBranch] = useState<ClinicBranch | 'All'>(
-    initialBranchFilter
-  );
+  const [selectedHospitalId, setSelectedHospitalId] = useState<string | 'All'>(() => {
+    if (!initialBranchFilter || initialBranchFilter === 'All') return 'All';
+    const match = activeBranches.find(
+      (b) => b.name === initialBranchFilter || b.id === initialBranchFilter
+    );
+    return match ? match.id : 'All';
+  });
   const [sortBy, setSortBy] = useState<SortOption>('nearest');
-  const [layoutMode, setLayoutMode] = useState<'list' | 'map'>('list');
+  const [showMap, setShowMap] = useState(true);
+  const doctorDirectoryRef = useRef<HTMLDivElement | null>(null);
 
   const [geoLoading, setGeoLoading] = useState(false);
   const [manualSearching, setManualSearching] = useState(false);
@@ -115,25 +126,23 @@ export function DoctorDiscoveryView({
   const [manualAreaInput, setManualAreaInput] = useState('');
   const [showLocationEditor, setShowLocationEditor] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const geoTimeoutRef = useRef<number | null>(null);
+  const userInteractedGeoRef = useRef(false);
 
   useEffect(() => {
-    return () => {
-      if (geoTimeoutRef.current !== null) {
-        window.clearTimeout(geoTimeoutRef.current);
-      }
-    };
-  }, []);
+    if (!initialGeoNotice || userInteractedGeoRef.current) return;
+    setGeoMessageType(initialGeoNotice.type);
+    setGeoMessage(initialGeoNotice.message);
+  }, [initialGeoNotice]);
 
-  // Reset stale branch selection whenever city or radius changes
+  // Reset stale hospital selection whenever city or radius changes
   useEffect(() => {
     if (
-      selectedBranch !== 'All' &&
-      !branchesWithinRadius.some((b) => b.name === selectedBranch)
+      selectedHospitalId !== 'All' &&
+      !branchesWithinRadius.some((b) => b.id === selectedHospitalId)
     ) {
-      setSelectedBranch('All');
+      setSelectedHospitalId('All');
     }
-  }, [branchesWithinRadius, selectedBranch]);
+  }, [branchesWithinRadius, selectedHospitalId]);
 
   const requiredMode: ConsultationMode | undefined =
     visitMode === 'in-clinic'
@@ -152,18 +161,8 @@ export function DoctorDiscoveryView({
       p.label === userLocation.label
   );
 
-  const applyFallbackDemoLocation = (reasonMessage: string) => {
-    onUpdateLocation({ ...DEFAULT_USER_LOCATION, source: 'demo' });
-    setGeoMessageType('fallback');
-    setGeoMessage(reasonMessage);
-    setShowLocationEditor(true);
-  };
-
   const handleUseDemoLocation = () => {
-    if (geoTimeoutRef.current !== null) {
-      window.clearTimeout(geoTimeoutRef.current);
-      geoTimeoutRef.current = null;
-    }
+    userInteractedGeoRef.current = true;
     setGeoLoading(false);
     onUpdateLocation({ ...DEFAULT_USER_LOCATION, source: 'demo' });
     setGeoMessageType('success');
@@ -172,102 +171,38 @@ export function DoctorDiscoveryView({
     );
   };
 
-  const handleUseCurrentLocation = () => {
+  const handleUseCurrentLocation = async () => {
     if (geoLoading) return;
+    userInteractedGeoRef.current = true;
     setGeoMessage(null);
+    setGeoLoading(true);
 
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      applyFallbackDemoLocation(
-        'Browser geolocation is unavailable in this preview — using Demo Location (Hyderabad · Banjara Hills, 500034), or select your city below.'
+    const result = await requestLiveBrowserLocation();
+    setGeoLoading(false);
+
+    if (result.ok) {
+      onUpdateLocation(result.location);
+      setGeoMessageType('success');
+      setGeoMessage(
+        `Detected: ${result.location.label} — showing local clinics and doctors within ${radiusKm} km.`
       );
+      setShowLocationEditor(false);
       return;
     }
 
-    setGeoLoading(true);
-    let settled = false;
-
-    if (geoTimeoutRef.current !== null) {
-      window.clearTimeout(geoTimeoutRef.current);
+    if (userLocation.source === 'demo') {
+      onUpdateLocation({ ...DEFAULT_USER_LOCATION, source: 'demo' });
     }
-
-    geoTimeoutRef.current = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      geoTimeoutRef.current = null;
-      setGeoLoading(false);
-      applyFallbackDemoLocation(
-        'Location access blocked or timed out by browser preview — using Demo Location (Hyderabad · Banjara Hills, 500034), or select your city below.'
-      );
-    }, 8500);
-
-    try {
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          if (settled) return;
-          settled = true;
-          if (geoTimeoutRef.current !== null) {
-            window.clearTimeout(geoTimeoutRef.current);
-            geoTimeoutRef.current = null;
-          }
-          const resolved = await reverseGeocodeCoords(
-            pos.coords.latitude,
-            pos.coords.longitude
-          );
-          setGeoLoading(false);
-          onUpdateLocation(resolved);
-          setGeoMessageType('success');
-          setGeoMessage(
-            `Detected GPS location: ${resolved.label} · showing local clinics & doctors within ${radiusKm} km.`
-          );
-        },
-        (error) => {
-          if (settled) return;
-          settled = true;
-          if (geoTimeoutRef.current !== null) {
-            window.clearTimeout(geoTimeoutRef.current);
-            geoTimeoutRef.current = null;
-          }
-          setGeoLoading(false);
-
-          if (error.code === error.PERMISSION_DENIED) {
-            applyFallbackDemoLocation(
-              'Location access blocked by browser preview or permission denied — using Demo Location (Hyderabad · Banjara Hills, 500034), or select your city below.'
-            );
-          } else if (error.code === error.TIMEOUT) {
-            applyFallbackDemoLocation(
-              'Location request timed out — using Demo Location (Hyderabad · Banjara Hills, 500034), or select your city below.'
-            );
-          } else {
-            applyFallbackDemoLocation(
-              'Location unavailable — using Demo Location (Hyderabad · Banjara Hills, 500034), or select your city below.'
-            );
-          }
-        },
-        {
-          enableHighAccuracy: false,
-          timeout: 8000,
-          maximumAge: 60000,
-        }
-      );
-    } catch {
-      if (!settled) {
-        settled = true;
-        if (geoTimeoutRef.current !== null) {
-          window.clearTimeout(geoTimeoutRef.current);
-          geoTimeoutRef.current = null;
-        }
-        setGeoLoading(false);
-        applyFallbackDemoLocation(
-          'Location access blocked by browser preview — using Demo Location (Hyderabad · Banjara Hills, 500034), or select your city below.'
-        );
-      }
-    }
+    setGeoMessageType('fallback');
+    setGeoMessage(result.reason);
+    setShowLocationEditor(true);
   };
 
   const handleManualLocationApply = async () => {
     const raw = manualAreaInput.trim();
     if (!raw || manualSearching) return;
 
+    userInteractedGeoRef.current = true;
     setManualSearching(true);
     try {
       const resolved = await forwardGeocodeQuery(raw);
@@ -285,9 +220,30 @@ export function DoctorDiscoveryView({
     }
   };
 
+  const selectedHospital = useMemo(
+    () =>
+      selectedHospitalId === 'All'
+        ? undefined
+        : branchesWithinRadius.find((b) => b.id === selectedHospitalId) ??
+          activeBranches.find((b) => b.id === selectedHospitalId),
+    [activeBranches, branchesWithinRadius, selectedHospitalId]
+  );
+
   const localDoctorIdSet = useMemo(
     () => new Set(localDoctors.map((d) => d.id)),
     [localDoctors]
+  );
+
+  const radiusBranchIdSet = useMemo(
+    () => new Set(branchesWithinRadius.map((b) => b.id)),
+    [branchesWithinRadius]
+  );
+
+  const doctorPracticesAtHospital = useCallback(
+    (doc: Doctor, hospital: ClinicLocation): boolean => {
+      return doc.hospitalId === hospital.id;
+    },
+    []
   );
 
   const getNearestBranchForDoctor = useCallback(
@@ -297,28 +253,30 @@ export function DoctorDiscoveryView({
       branch: ClinicBranch;
       distanceKm: number;
     } => {
-      const primaryDist = getDistanceToBranchKm(doc.branch);
-      if (!doc.secondaryBranch) {
-        return { branch: doc.branch, distanceKm: primaryDist };
-      }
-      const secondaryDist = getDistanceToBranchKm(doc.secondaryBranch);
-      return secondaryDist < primaryDist
-        ? { branch: doc.secondaryBranch, distanceKm: secondaryDist }
-        : { branch: doc.branch, distanceKm: primaryDist };
+      return {
+        branch: doc.branch,
+        distanceKm: getDistanceToBranchKm(doc.branch),
+      };
     },
     [getDistanceToBranchKm]
   );
 
   const localDoctorsWithinRadius = useMemo(() => {
     return localDoctors.filter((doc) => {
-      const nearest = getNearestBranchForDoctor(doc);
-      return nearest.distanceKm <= radiusKm;
+      if (radiusBranchIdSet.has(doc.hospitalId)) return true;
+      return getDistanceToBranchKm(doc.branch) <= radiusKm;
     });
-  }, [getNearestBranchForDoctor, localDoctors, radiusKm]);
+  }, [getDistanceToBranchKm, localDoctors, radiusBranchIdSet, radiusKm]);
 
   const poolDoctors = useMemo(() => {
     if (visitMode === 'telehealth') {
       return nationwideTelehealthDoctors;
+    }
+    if (selectedHospitalId !== 'All') {
+      return localDoctorsWithinRadius.filter((doc) => {
+        if (doc.hospitalId !== selectedHospitalId) return false;
+        return visitMode === 'in-clinic' ? doc.modes.includes('In-Clinic') : true;
+      });
     }
     if (visitMode === 'in-clinic') {
       return localDoctorsWithinRadius.filter((d) =>
@@ -330,20 +288,17 @@ export function DoctorDiscoveryView({
       (td) => !existingIds.has(td.id)
     );
     return [...localDoctorsWithinRadius, ...nationwideExtras];
-  }, [localDoctorsWithinRadius, nationwideTelehealthDoctors, visitMode]);
+  }, [
+    localDoctorsWithinRadius,
+    nationwideTelehealthDoctors,
+    selectedHospitalId,
+    visitMode,
+  ]);
 
-  const filteredDoctors = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = poolDoctors.filter((doc) => {
+  const matchesNonHospitalFilters = useCallback(
+    (doc: Doctor): boolean => {
+      const q = searchQuery.trim().toLowerCase();
       if (selectedSpecialty !== 'All' && doc.specialty !== selectedSpecialty) {
-        return false;
-      }
-      if (
-        visitMode !== 'telehealth' &&
-        selectedBranch !== 'All' &&
-        doc.branch !== selectedBranch &&
-        doc.secondaryBranch !== selectedBranch
-      ) {
         return false;
       }
       if (availability === 'today' && !hasAvailabilityToday(doc.id, requiredMode)) {
@@ -360,6 +315,8 @@ export function DoctorDiscoveryView({
           doc.secondaryBranch ?? '',
           doc.cityName,
           doc.bio,
+          doc.careStyle,
+          ...doc.focusAreas,
           doc.credentials,
           ...doc.languages,
         ]
@@ -368,7 +325,28 @@ export function DoctorDiscoveryView({
         if (!haystack.includes(q)) return false;
       }
       return true;
+    },
+    [
+      availability,
+      hasAvailabilityThisWeek,
+      hasAvailabilityToday,
+      requiredMode,
+      searchQuery,
+      selectedSpecialty,
+    ]
+  );
+
+  const mapEligibleDoctors = useMemo(() => {
+    return localDoctorsWithinRadius.filter((doc) => {
+      if (visitMode === 'in-clinic' && !doc.modes.includes('In-Clinic')) {
+        return false;
+      }
+      return matchesNonHospitalFilters(doc);
     });
+  }, [localDoctorsWithinRadius, matchesNonHospitalFilters, visitMode]);
+
+  const filteredDoctors = useMemo(() => {
+    const list = poolDoctors.filter((doc) => matchesNonHospitalFilters(doc));
 
     return [...list].sort((a, b) => {
       if (sortBy === 'rating') {
@@ -398,19 +376,13 @@ export function DoctorDiscoveryView({
       return distA - distB;
     });
   }, [
-    availability,
     getNearestBranchForDoctor,
     getNextAvailableSlots,
-    hasAvailabilityThisWeek,
-    hasAvailabilityToday,
     localDoctorIdSet,
+    matchesNonHospitalFilters,
     poolDoctors,
     requiredMode,
-    searchQuery,
-    selectedBranch,
-    selectedSpecialty,
     sortBy,
-    visitMode,
   ]);
 
   const localMatchingCount = useMemo(
@@ -423,14 +395,14 @@ export function DoctorDiscoveryView({
     (selectedSpecialty !== 'All' ? 1 : 0) +
     (availability !== 'all' ? 1 : 0) +
     (visitMode !== 'all' ? 1 : 0) +
-    (selectedBranch !== 'All' ? 1 : 0);
+    (selectedHospitalId !== 'All' ? 1 : 0);
 
   const handleClearFilters = () => {
     setSearchQuery('');
     setSelectedSpecialty('All');
     setAvailability('all');
     setVisitMode('all');
-    setSelectedBranch('All');
+    setSelectedHospitalId('All');
   };
 
   const triggerSmoothRefresh = (updater: () => void) => {
@@ -540,7 +512,6 @@ export function DoctorDiscoveryView({
                 onClick={() =>
                   triggerSmoothRefresh(() => {
                     setVisitMode('telehealth');
-                    setLayoutMode('list');
                     setSortBy('earliest');
                   })
                 }
@@ -551,7 +522,7 @@ export function DoctorDiscoveryView({
                 }`}
               >
                 <Globe className="w-4 h-4" aria-hidden="true" />
-                Consult Anywhere (Video)
+                Consult Anywhere (Telehealth)
               </button>
             </div>
 
@@ -559,28 +530,38 @@ export function DoctorDiscoveryView({
             {!isTelehealthAnywhere ? (
               <div className="flex flex-wrap items-center gap-2">
                 <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-teal-50 border border-teal-200 text-xs font-medium text-teal-900">
-                  <MapPin className="w-3.5 h-3.5 text-teal-600 shrink-0" aria-hidden="true" />
-                  <span>
-                    {userLocation.label}{' '}
-                    <span className="text-teal-700 tabular-nums">
-                      ({userLocation.areaCode})
-                    </span>
-                  </span>
+                  {geoLoading || initialGeoLoading ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 text-teal-600 animate-spin shrink-0" aria-hidden="true" />
+                      <span>Detecting your location...</span>
+                    </>
+                  ) : (
+                    <>
+                      <MapPin className="w-3.5 h-3.5 text-teal-600 shrink-0" aria-hidden="true" />
+                      <span>
+                        {userLocation.source === 'gps' ? 'Detected: ' : ''}
+                        {userLocation.label}{' '}
+                        <span className="text-teal-700 tabular-nums">
+                          ({userLocation.areaCode})
+                        </span>
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 <button
                   type="button"
-                  onClick={handleUseCurrentLocation}
-                  disabled={geoLoading}
-                  aria-busy={geoLoading}
+                  onClick={() => void handleUseCurrentLocation()}
+                  disabled={geoLoading || initialGeoLoading}
+                  aria-busy={geoLoading || initialGeoLoading}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 disabled:opacity-75 rounded-full transition-colors whitespace-nowrap"
                 >
-                  {geoLoading ? (
+                  {geoLoading || initialGeoLoading ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                   ) : (
                     <Compass className="w-3.5 h-3.5" aria-hidden="true" />
                   )}
-                  {geoLoading ? 'Detecting location...' : 'Use My Current Location'}
+                  {geoLoading || initialGeoLoading ? 'Detecting location...' : 'Use Live GPS'}
                 </button>
 
                 <button
@@ -600,7 +581,8 @@ export function DoctorDiscoveryView({
                       (p) => p.areaCode === e.target.value
                     );
                     if (chosen) {
-                      onUpdateLocation(chosen);
+                      userInteractedGeoRef.current = true;
+                      onUpdateLocation({ ...chosen, source: 'manual' });
                       setGeoMessageType('success');
                       setGeoMessage(
                         `Switched to ${chosen.label} (${chosen.areaCode}) · showing local clinics & doctors.`
@@ -611,6 +593,7 @@ export function DoctorDiscoveryView({
                 >
                   {!matchedPreset && (
                     <option value="custom">
+                      {userLocation.source === 'gps' ? 'Detected: ' : ''}
                       {userLocation.label} ({userLocation.areaCode})
                     </option>
                   )}
@@ -668,6 +651,15 @@ export function DoctorDiscoveryView({
                 <span>{geoMessage}</span>
               </span>
               <div className="flex items-center gap-3 shrink-0">
+                {geoMessageType === 'fallback' && !showLocationEditor && (
+                  <button
+                    type="button"
+                    onClick={() => setShowLocationEditor(true)}
+                    className="underline font-semibold hover:opacity-80"
+                  >
+                    Enter City / PIN
+                  </button>
+                )}
                 {userLocation.source !== 'demo' && (
                   <button
                     type="button"
@@ -697,7 +689,8 @@ export function DoctorDiscoveryView({
                     key={loc.areaCode}
                     type="button"
                     onClick={() => {
-                      onUpdateLocation(loc);
+                      userInteractedGeoRef.current = true;
+                      onUpdateLocation({ ...loc, source: 'manual' });
                       setGeoMessageType('success');
                       setGeoMessage(
                         `Location updated to ${loc.label} (${loc.areaCode}) · showing local clinics & doctors.`
@@ -774,42 +767,44 @@ export function DoctorDiscoveryView({
             {!isTelehealthAnywhere && (
               <>
                 <select
-                  value={selectedBranch}
-                  onChange={(e) =>
-                    setSelectedBranch(e.target.value as ClinicBranch | 'All')
-                  }
-                  aria-label="Filter by local clinic branch"
+                  value={selectedHospitalId}
+                  onChange={(e) => setSelectedHospitalId(e.target.value)}
+                  aria-label="Filter by local hospital or clinic"
                   className="h-11 px-3.5 text-sm font-medium bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15"
                 >
                   <option value="All">
-                    All {userLocation.cityName} Clinics ({branchesWithinRadius.length})
+                    All {userLocation.cityName} Hospitals ({branchesWithinRadius.length})
                   </option>
                   {branchesWithinRadius.map((branch) => (
-                    <option key={branch.id} value={branch.name}>
+                    <option key={branch.id} value={branch.id}>
                       {branch.shortName} (
                       {formatDistanceLabel(getDistanceToBranchKm(branch.name))})
                     </option>
                   ))}
                 </select>
 
-                <div className="h-11 px-3.5 rounded-xl bg-teal-50/70 border border-teal-200 flex items-center gap-3 shrink-0">
-                  <label
-                    htmlFor="radius-slider"
-                    className="text-xs font-semibold text-teal-900 whitespace-nowrap tabular-nums"
-                  >
-                    Radius: {radiusKm} km
-                  </label>
-                  <input
-                    id="radius-slider"
-                    type="range"
-                    min={5}
-                    max={50}
-                    step={5}
-                    value={radiusKm}
-                    onChange={(e) => onUpdateRadiusKm(Number(e.target.value))}
-                    aria-label="Filter clinics by distance radius in kilometers"
-                    className="w-24 sm:w-28 accent-teal-600 cursor-pointer"
-                  />
+                <div
+                  role="group"
+                  aria-label="Filter clinics by distance radius"
+                  className="h-11 px-2.5 rounded-xl bg-teal-50/70 border border-teal-200 flex items-center gap-1.5 shrink-0"
+                >
+                  <span className="text-xs font-semibold text-teal-900 whitespace-nowrap mr-1">
+                    Radius:
+                  </span>
+                  {[2, 5, 10, 25].map((km) => (
+                    <button
+                      key={km}
+                      type="button"
+                      onClick={() => onUpdateRadiusKm(km)}
+                      className={`px-2.5 py-1 text-xs font-bold rounded-lg tabular-nums transition-colors ${
+                        radiusKm === km
+                          ? 'bg-teal-600 text-white shadow-xs'
+                          : 'bg-white text-teal-900 border border-teal-200 hover:bg-teal-100'
+                      }`}
+                    >
+                      {km} km
+                    </button>
+                  ))}
                 </div>
               </>
             )}
@@ -909,36 +904,28 @@ export function DoctorDiscoveryView({
             </div>
 
             {!isTelehealthAnywhere && (
-              <div
-                role="group"
-                aria-label="Switch between list view and map view"
-                className="inline-flex items-center p-1 bg-white border border-indigo-100 rounded-xl shadow-xs"
+              <button
+                type="button"
+                onClick={() => setShowMap((v) => !v)}
+                aria-pressed={showMap}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border shadow-xs whitespace-nowrap shrink-0 transition-colors ${
+                  showMap
+                    ? 'bg-teal-600 text-white border-teal-600'
+                    : 'bg-white text-slate-700 border-indigo-100 hover:border-teal-400'
+                }`}
               >
-                <button
-                  type="button"
-                  onClick={() => setLayoutMode('list')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors ${
-                    layoutMode === 'list'
-                      ? 'bg-teal-600 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <List className="w-3.5 h-3.5" aria-hidden="true" />
-                  List View
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLayoutMode('map')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors ${
-                    layoutMode === 'map'
-                      ? 'bg-teal-600 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <MapIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                  Map View
-                </button>
-              </div>
+                {showMap ? (
+                  <>
+                    <List className="w-3.5 h-3.5" aria-hidden="true" />
+                    Hide Map
+                  </>
+                ) : (
+                  <>
+                    <MapIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                    Show Live Map
+                  </>
+                )}
+              </button>
             )}
           </div>
         </div>
@@ -954,13 +941,15 @@ export function DoctorDiscoveryView({
               {filteredDoctors.length === 1 ? 'doctor' : 'doctors'}
               {isTelehealthAnywhere
                 ? ` nationwide via video · slots in ${activeTimezone.shortCode}`
-                : visitMode === 'in-clinic'
-                  ? ` across ${branchesWithinRadius.length} ${
-                      branchesWithinRadius.length === 1 ? 'clinic' : 'clinics'
-                    } within ${radiusKm} km of ${userLocation.label}`
-                  : ` (${localMatchingCount} near ${userLocation.label} within ${radiusKm} km · ${
-                      filteredDoctors.length - localMatchingCount
-                    } nationwide video)`}
+                : selectedHospital
+                  ? ` practicing at ${selectedHospital.shortName}`
+                  : visitMode === 'in-clinic'
+                    ? ` across ${branchesWithinRadius.length} ${
+                        branchesWithinRadius.length === 1 ? 'hospital' : 'hospitals'
+                      } within ${radiusKm} km of ${userLocation.label}`
+                    : ` (${localMatchingCount} near ${userLocation.label} within ${radiusKm} km · ${
+                        filteredDoctors.length - localMatchingCount
+                      } nationwide video)`}
             </span>
           </div>
           {activeFiltersCount > 0 && (
@@ -975,25 +964,167 @@ export function DoctorDiscoveryView({
         </div>
       </section>
 
-      {/* Main Content: Map View or Vibrant Doctor Grid */}
-      {layoutMode === 'map' && !isTelehealthAnywhere ? (
-        <ClinicMapView
-          doctors={filteredDoctors.filter((d) => localDoctorIdSet.has(d.id))}
-          activeBranches={
-            branchesWithinRadius.length > 0 ? branchesWithinRadius : activeBranches
-          }
-          userLocation={userLocation}
-          radiusKm={radiusKm}
-          timezoneId={timezoneId}
-          showTimezoneConverted={false}
-          onUpdateLocation={onUpdateLocation}
-          getDistanceToBranchKm={getDistanceToBranchKm}
-          getNextAvailableSlots={(docId, limit) =>
-            getNextAvailableSlots(docId, limit, requiredMode)
-          }
-          onOpenBooking={onOpenBooking}
-        />
-      ) : isRefreshing ? (
+      {/* Interactive Leaflet Hospital Map (Shown in Near Me / All Modes) */}
+      {!isTelehealthAnywhere && showMap && (
+        <section aria-label="Interactive hospital map">
+          <ClinicMapView
+            doctors={mapEligibleDoctors}
+            activeBranches={branchesWithinRadius}
+            selectedHospitalId={selectedHospitalId}
+            onSelectHospital={(id) => setSelectedHospitalId(id)}
+            onViewHospitalDoctors={(hospitalId) => {
+              setSelectedHospitalId(hospitalId);
+              window.setTimeout(() => {
+                doctorDirectoryRef.current?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'start',
+                });
+              }, 60);
+            }}
+            userLocation={userLocation}
+            radiusKm={radiusKm}
+            onUpdateRadiusKm={onUpdateRadiusKm}
+            timezoneId={timezoneId}
+            showTimezoneConverted={false}
+            onUpdateLocation={onUpdateLocation}
+            getDistanceToBranchKm={getDistanceToBranchKm}
+            getNextAvailableSlots={(docId, limit) =>
+              getNextAvailableSlots(docId, limit, requiredMode)
+            }
+            onOpenBooking={onOpenBooking}
+          />
+        </section>
+      )}
+
+      {/* Nearby Hospitals Selector Strip */}
+      {!isTelehealthAnywhere && branchesWithinRadius.length > 0 && (
+        <section aria-label="Nearby hospitals and clinics" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-teal-600 shrink-0" aria-hidden="true" />
+              <h2 className="font-display text-sm font-bold text-slate-900">
+                Nearby Hospitals & Clinics within {radiusKm} km ({branchesWithinRadius.length})
+              </h2>
+              <span className="text-xs text-slate-500 hidden sm:inline">
+                Click a hospital to filter exclusively to its assigned doctors
+              </span>
+            </div>
+            {selectedHospitalId !== 'All' && (
+              <button
+                type="button"
+                onClick={() => triggerSmoothRefresh(() => setSelectedHospitalId('All'))}
+                className="text-xs font-semibold text-indigo-700 hover:text-indigo-900 underline underline-offset-2"
+              >
+                Show All Nearby Doctors
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+            {branchesWithinRadius.map((branch) => {
+              const isSelected = selectedHospitalId === branch.id;
+              const dist = getDistanceToBranchKm(branch.name);
+              const openStatus = getClinicOpenStatus(branch.hours);
+              const pinStyle = getBranchPinColor(branch.name, branch.colorIndex);
+              const assignedDoctorCount = localDoctors.filter((d) =>
+                doctorPracticesAtHospital(d, branch)
+              ).length;
+
+              return (
+                <button
+                  key={branch.id}
+                  type="button"
+                  onClick={() =>
+                    triggerSmoothRefresh(() =>
+                      setSelectedHospitalId(isSelected ? 'All' : branch.id)
+                    )
+                  }
+                  aria-pressed={isSelected}
+                  className={`text-left rounded-2xl border p-3.5 transition-all flex flex-col justify-between gap-2.5 ${
+                    isSelected
+                      ? 'bg-gradient-to-br from-indigo-50 via-white to-teal-50 border-indigo-500 ring-2 ring-indigo-500/25 shadow-md shadow-indigo-500/10'
+                      : 'bg-white border-indigo-100 hover:border-indigo-300 hover:shadow-sm'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${pinStyle.bg}`}
+                          aria-hidden="true"
+                        />
+                        <span className="text-[11px] font-bold text-emerald-700 tabular-nums">
+                          {formatDistanceLabel(dist)}
+                        </span>
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${
+                          openStatus.is24Hours
+                            ? 'bg-indigo-50 text-indigo-700'
+                            : openStatus.isOpen
+                              ? 'bg-teal-50 text-teal-700'
+                              : 'bg-rose-50 text-rose-700'
+                        }`}
+                      >
+                        {openStatus.is24Hours ? '24/7' : openStatus.isOpen ? 'Open' : 'Closed'}
+                      </span>
+                    </div>
+
+                    <div className="font-display text-sm font-bold text-slate-900 leading-snug line-clamp-1">
+                      {branch.name}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {branch.neighborhood} · {branch.departments.slice(0, 2).join(', ')}
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] tabular-nums">
+                    <span className="font-semibold text-indigo-700">
+                      {assignedDoctorCount}{' '}
+                      {assignedDoctorCount === 1 ? 'Doctor' : 'Doctors'}
+                    </span>
+                    <span className="font-semibold text-slate-500">
+                      {isSelected ? 'Selected ✓' : 'Select'}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Active Hospital Filter Banner & Doctor Directory */}
+      <div ref={doctorDirectoryRef} className="space-y-4 scroll-mt-20">
+        {!isTelehealthAnywhere && selectedHospital && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-gradient-to-r from-indigo-600 to-teal-600 text-white shadow-sm shadow-indigo-600/15"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Building2 className="w-4 h-4 shrink-0 text-indigo-100" aria-hidden="true" />
+              <span className="text-xs sm:text-sm font-semibold truncate tabular-nums">
+                Showing {filteredDoctors.length}{' '}
+                {filteredDoctors.length === 1 ? 'doctor' : 'doctors'} practicing at{' '}
+                <strong className="font-bold">{selectedHospital.name}</strong>
+                <span className="font-normal text-indigo-100">
+                  {' '}
+                  · {formatDistanceLabel(getDistanceToBranchKm(selectedHospital.name))}
+                </span>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => triggerSmoothRefresh(() => setSelectedHospitalId('All'))}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold bg-white text-indigo-700 hover:bg-indigo-50 rounded-xl transition-colors whitespace-nowrap shrink-0"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              Show All Nearby Doctors
+            </button>
+          </div>
+        )}
+
+      {isRefreshing ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {[1, 2, 3].map((idx) => (
             <div
@@ -1029,13 +1160,13 @@ export function DoctorDiscoveryView({
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
-            {!isTelehealthAnywhere && radiusKm < 50 && (
+            {!isTelehealthAnywhere && radiusKm < 25 && (
               <button
                 type="button"
-                onClick={() => onUpdateRadiusKm(50)}
+                onClick={() => onUpdateRadiusKm(25)}
                 className="px-4 py-2.5 text-sm font-semibold text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-xl"
               >
-                Expand Radius to 50 km
+                Expand Radius to 25 km
               </button>
             )}
             <button
@@ -1059,9 +1190,13 @@ export function DoctorDiscoveryView({
             const theme = SPECIALTY_THEMES[doctor.specialty];
             const defaultBookingMode: ConsultationMode = showAsNationwideVideo
               ? 'Telehealth'
-              : visitMode === 'in-clinic'
+              : visitMode === 'in-clinic' ||
+                  (selectedHospital && doctor.modes.includes('In-Clinic'))
                 ? 'In-Clinic'
                 : doctor.modes[0];
+            const preselectedBranchForCard = selectedHospital
+              ? selectedHospital.name
+              : nearest.branch;
 
             return (
               <article
@@ -1088,7 +1223,12 @@ export function DoctorDiscoveryView({
                         <button
                           type="button"
                           onClick={() =>
-                            onOpenBooking(doctor, undefined, defaultBookingMode)
+                            onOpenBooking(
+                              doctor,
+                              undefined,
+                              defaultBookingMode,
+                              preselectedBranchForCard
+                            )
                           }
                           className="text-left group focus-visible:outline-2 focus-visible:outline-indigo-600 rounded max-w-full"
                         >
@@ -1113,7 +1253,7 @@ export function DoctorDiscoveryView({
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-violet-50 text-violet-700 border border-violet-200">
                               <Globe className="w-3 h-3 shrink-0" aria-hidden="true" />
                               <span className="truncate">
-                                From {doctor.cityName} · Nationwide Video
+                                Virtual Consultation · From {doctor.cityName}
                               </span>
                             </span>
                           </div>
@@ -1166,10 +1306,18 @@ export function DoctorDiscoveryView({
                       </div>
                     </div>
 
-                    {/* Bio snippet */}
-                    <p className="text-sm text-slate-600 leading-relaxed line-clamp-2">
-                      {doctor.bio}
-                    </p>
+                    {/* Bio snippet (2-line doctor description) & Clinical Focus */}
+                    <div className="space-y-2">
+                      <p
+                        className="text-sm text-slate-700 leading-relaxed line-clamp-2"
+                        title={doctor.bio}
+                      >
+                        {doctor.bio}
+                      </p>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        Focus: {doctor.focusAreas.slice(0, 3).join(' · ')}
+                      </div>
+                    </div>
 
                     {/* Clickable Next-Available Slot Pills */}
                     <div className="space-y-2">
@@ -1205,7 +1353,12 @@ export function DoctorDiscoveryView({
                                 key={`${slot.date}-${slot.time}`}
                                 type="button"
                                 onClick={() =>
-                                  onOpenBooking(doctor, slot, defaultBookingMode)
+                                  onOpenBooking(
+                                    doctor,
+                                    slot,
+                                    defaultBookingMode,
+                                    preselectedBranchForCard
+                                  )
                                 }
                                 className={`px-2 py-2 text-center rounded-xl border transition-all focus-visible:outline-2 focus-visible:outline-indigo-600 ${
                                   showAsNationwideVideo
@@ -1241,16 +1394,26 @@ export function DoctorDiscoveryView({
                     <button
                       type="button"
                       onClick={() =>
-                        onOpenBooking(doctor, undefined, defaultBookingMode)
+                        onOpenBooking(
+                          doctor,
+                          undefined,
+                          defaultBookingMode,
+                          preselectedBranchForCard
+                        )
                       }
                       className="flex-1 px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-indigo-300 rounded-xl transition-colors whitespace-nowrap"
                     >
-                      Profile & Schedule
+                      View Profile
                     </button>
                     <button
                       type="button"
                       onClick={() =>
-                        onOpenBooking(doctor, nextSlots[0], defaultBookingMode)
+                        onOpenBooking(
+                          doctor,
+                          nextSlots[0],
+                          defaultBookingMode,
+                          preselectedBranchForCard
+                        )
                       }
                       className={`flex-1 px-3 py-2.5 text-xs sm:text-sm font-semibold text-white rounded-xl shadow-sm transition-all whitespace-nowrap ${
                         showAsNationwideVideo
@@ -1258,7 +1421,7 @@ export function DoctorDiscoveryView({
                           : 'bg-gradient-to-r from-indigo-600 to-teal-600 hover:from-indigo-700 hover:to-teal-700 shadow-indigo-500/20'
                       }`}
                     >
-                      Book Visit
+                      Book Appointment
                     </button>
                   </div>
                 </div>
@@ -1267,6 +1430,7 @@ export function DoctorDiscoveryView({
           })}
         </div>
       )}
+      </div>
     </div>
   );
 }

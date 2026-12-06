@@ -53,10 +53,7 @@ export function LocationsView({
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {sorted.map((branch) => {
-          const branchDoctors = doctors.filter(
-            (d) =>
-              d.branch === branch.name || d.secondaryBranch === branch.name
-          );
+          const branchDoctors = doctors.filter((d) => d.hospitalId === branch.id);
           const dist = getDistanceToBranchKm(branch.name);
           const pinTheme = getBranchPinColor(branch.name, branch.colorIndex);
 

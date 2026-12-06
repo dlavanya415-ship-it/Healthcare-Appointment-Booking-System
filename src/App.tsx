@@ -95,7 +95,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F5F7FF] text-slate-900">
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <Header
         activeView={activeView}
         onNavigate={(view) => {
@@ -118,6 +118,8 @@ export default function App() {
             branchesWithinRadius={store.branchesWithinRadius}
             initialBranchFilter={branchShortcut}
             userLocation={store.userLocation}
+            initialGeoLoading={store.initialGeoLoading}
+            initialGeoNotice={store.initialGeoNotice}
             radiusKm={store.radiusKm}
             timezoneId={store.timezoneId}
             onUpdateLocation={store.setUserLocation}
@@ -180,7 +182,7 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div className="flex items-center gap-3">
             <span className="font-display font-bold text-indigo-700">
-              Meridian Health
+              MediConnect
             </span>
             <span aria-hidden="true">·</span>
             <span>In-Clinic & Nationwide Telehealth Network</span>
@@ -191,7 +193,7 @@ export default function App() {
               onClick={() => setActiveView('discover')}
               className="hover:text-indigo-700 transition-colors"
             >
-              Find a Doctor
+              Find Care
             </button>
             <button
               type="button"
@@ -205,14 +207,14 @@ export default function App() {
               onClick={() => setActiveView('schedule')}
               className="hover:text-indigo-700 transition-colors"
             >
-              Staff / Doctor View
+              Clinic Staff / Doctor View
             </button>
             <button
               type="button"
               onClick={() => setActiveView('locations')}
               className="hover:text-indigo-700 transition-colors"
             >
-              Locations
+              Hospitals
             </button>
           </div>
         </div>

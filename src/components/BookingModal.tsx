@@ -5,18 +5,22 @@ import {
   Building2,
   Calendar,
   CalendarPlus,
+  Check,
   CheckCircle2,
   ChevronLeft,
   Clock,
+  Copy,
   ExternalLink,
   FileText,
   GraduationCap,
+  HeartHandshake,
   Languages,
   MapPin,
   Navigation,
   Paperclip,
   Sparkles,
   Star,
+  Stethoscope,
   Trash2,
   Video,
   X,
@@ -38,6 +42,7 @@ import {
   getDirectionsUrl,
   getTimezoneOption,
   getUpcomingDays,
+  getVirtualMeetingLink,
   isValidEmail,
   isValidPhone,
   TIMEZONE_OPTIONS,
@@ -127,12 +132,10 @@ export function BookingModal({
   const isReschedule = Boolean(activeRescheduleTarget);
 
   const [step, setStep] = useState<ModalStep>('slot');
-  const [showFullBio, setShowFullBio] = useState(false);
+  const [showFullBio, setShowFullBio] = useState(true);
 
   const [selectedMode, setSelectedMode] = useState<ConsultationMode>('In-Clinic');
-  const [selectedBranch, setSelectedBranch] = useState<ClinicBranch>(
-    'Downtown Medical Center'
-  );
+  const [selectedBranch, setSelectedBranch] = useState<ClinicBranch>('Raja Hospital');
   const [selectedDate, setSelectedDate] = useState<string>(days[0].iso);
   const [selectedTime, setSelectedTime] = useState<string>('');
 
@@ -152,13 +155,14 @@ export function BookingModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirmedAppointment, setConfirmedAppointment] =
     useState<Appointment | null>(null);
+  const [copiedMeetingLink, setCopiedMeetingLink] = useState(false);
 
   useEffect(() => {
     if (!isOpen || !doctor) return;
 
     setActiveRescheduleTarget(rescheduleTarget ?? null);
     setStep('slot');
-    setShowFullBio(false);
+    setShowFullBio(true);
     setFieldErrors({});
     setSubmitError(null);
     setConfirmedAppointment(null);
@@ -185,10 +189,19 @@ export function BookingModal({
         ? preselectedMode
         : doctor.modes[0];
     setSelectedMode(defaultMode);
+    const preselectedBranchInfo = preselectedBranch
+      ? getBranchInfo(preselectedBranch)
+      : undefined;
+    const matchesHospitalId = preselectedBranchInfo
+      ? doctor.hospitalIds.includes(preselectedBranchInfo.id) ||
+        doctor.hospitalId === preselectedBranchInfo.id
+      : false;
+
     const preferredBranch =
       preselectedBranch &&
       (preselectedBranch === doctor.branch ||
-        preselectedBranch === doctor.secondaryBranch)
+        preselectedBranch === doctor.secondaryBranch ||
+        matchesHospitalId)
         ? preselectedBranch
         : doctor.branch;
     setSelectedBranch(preferredBranch);
@@ -220,6 +233,7 @@ export function BookingModal({
     rescheduleTarget,
     days,
     getAllSlotsForDate,
+    getBranchInfo,
     isSlotAvailable,
   ]);
 
@@ -399,7 +413,11 @@ export function BookingModal({
       aria-modal="true"
       aria-labelledby="booking-modal-title"
     >
-      <div className="bg-white w-full sm:max-w-2xl h-full sm:h-auto sm:max-h-[92vh] sm:rounded-2xl border border-indigo-100 shadow-2xl flex flex-col overflow-hidden">
+      <div
+        className={`bg-white w-full ${
+          step === 'confirmed' ? 'sm:max-w-2xl' : 'sm:max-w-5xl'
+        } h-full sm:h-auto sm:max-h-[92vh] sm:rounded-2xl border border-indigo-100 shadow-2xl flex flex-col overflow-hidden`}
+      >
         {/* Specialty Gradient Top Bar */}
         <div
           className={`h-1.5 w-full bg-gradient-to-r ${theme.cardTopAccent} shrink-0`}
@@ -457,9 +475,9 @@ export function BookingModal({
                 <button
                   type="button"
                   onClick={() => setShowFullBio((prev) => !prev)}
-                  className="text-indigo-700 hover:text-indigo-900 font-semibold underline underline-offset-2 ml-1"
+                  className="lg:hidden text-indigo-700 hover:text-indigo-900 font-semibold underline underline-offset-2 ml-1"
                 >
-                  {showFullBio ? 'Hide profile' : 'Profile & branch schedule'}
+                  {showFullBio ? 'Hide profile' : 'Show full profile'}
                 </button>
               </div>
             </div>
@@ -474,75 +492,6 @@ export function BookingModal({
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
-
-        {/* Expandable Multi-Branch Profile & Directions Drawer */}
-        {showFullBio && (
-          <div className="px-5 sm:px-6 py-4 bg-[#F5F7FF]/70 border-b border-indigo-100 text-sm text-slate-700 space-y-3 shrink-0 max-h-64 overflow-y-auto">
-            <p className="leading-relaxed text-xs sm:text-sm">{doctor.bio}</p>
-
-            <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-1.5">
-                <GraduationCap className="w-4 h-4 text-indigo-600" aria-hidden="true" />
-                {doctor.education}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Languages className="w-4 h-4 text-teal-600" aria-hidden="true" />
-                {doctor.languages.join(', ')}
-              </span>
-            </div>
-
-            <div className="pt-1 space-y-1.5">
-              <div className="text-xs font-semibold text-slate-800">
-                Weekly Practice Schedule
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {doctor.weeklySchedule.map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="px-3 py-2 rounded-xl bg-white border border-indigo-100 text-xs flex items-center justify-between gap-2"
-                  >
-                    <div>
-                      <div className="font-semibold text-slate-900">{item.days}</div>
-                      <div className="text-slate-500">{item.location}</div>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                        item.mode === 'Telehealth'
-                          ? 'bg-violet-50 text-violet-700'
-                          : 'bg-teal-50 text-teal-700'
-                      }`}
-                    >
-                      {item.mode}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {activeBranchInfo && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-                <span className="inline-flex items-center gap-1.5 text-slate-600">
-                  <MapPin className="w-3.5 h-3.5 text-teal-600" aria-hidden="true" />
-                  {activeBranchInfo.address}
-                </span>
-                <a
-                  href={getDirectionsUrl(
-                    activeBranchInfo.address,
-                    activeBranchInfo.lat,
-                    activeBranchInfo.lng
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:underline"
-                >
-                  <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
-                  Get Directions
-                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                </a>
-              </div>
-            )}
-          </div>
-        )}
 
         {/* Step Indicator */}
         {step !== 'confirmed' && (
@@ -572,13 +521,148 @@ export function BookingModal({
           </div>
         )}
 
-        {/* Scrollable Modal Body */}
-        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-6">
-          {submitError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800"
-            >
+        {/* Scrollable Modal Body: Full Doctor Profile + Interactive Booking Steps */}
+        <div className="overflow-y-auto flex-1">
+          <div
+            className={
+              step !== 'confirmed'
+                ? 'grid grid-cols-1 lg:grid-cols-12 items-stretch'
+                : 'p-5 sm:p-6 space-y-6'
+            }
+          >
+            {/* Full Doctor Profile Column (Always visible on desktop; expanded by default on mobile) */}
+            {step !== 'confirmed' && (
+              <aside
+                aria-label="Full doctor profile"
+                className={`${
+                  showFullBio ? 'block' : 'hidden lg:block'
+                } lg:col-span-5 bg-[#F5F7FF]/55 border-b lg:border-b-0 lg:border-r border-indigo-100 p-5 sm:p-6 space-y-5`}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-900 uppercase tracking-wider">
+                    <Stethoscope className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
+                    <span>About {doctor.name}</span>
+                  </div>
+                  <p className="text-sm text-slate-700 leading-relaxed">
+                    {doctor.bio}
+                  </p>
+                </div>
+
+                {doctor.focusAreas && doctor.focusAreas.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-slate-800">
+                      Areas of Clinical Expertise
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {doctor.focusAreas.map((area) => (
+                        <span
+                          key={area}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${theme.badgeBg} ${theme.badgeText} ${theme.badgeBorder}`}
+                        >
+                          {area}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {doctor.careStyle && (
+                  <div className="p-3.5 rounded-xl bg-white border border-indigo-100/90 space-y-1">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-teal-900">
+                      <HeartHandshake className="w-4 h-4 text-teal-600 shrink-0" aria-hidden="true" />
+                      <span>Patient Care Approach</span>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {doctor.careStyle}
+                    </p>
+                  </div>
+                )}
+
+                <dl className="space-y-2.5 text-xs text-slate-700 pt-1 border-t border-indigo-100/80">
+                  <div className="flex items-start gap-2">
+                    <GraduationCap className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <dt className="font-semibold text-slate-900">Education & Training</dt>
+                      <dd className="text-slate-600">{doctor.education} · {doctor.credentials}</dd>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2">
+                    <Languages className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <dt className="font-semibold text-slate-900">Languages Spoken</dt>
+                      <dd className="text-slate-600">{doctor.languages.join(', ')}</dd>
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2">
+                    <Clock className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <dt className="font-semibold text-slate-900">Consultation Hours</dt>
+                      <dd className="text-slate-600 tabular-nums">{doctor.consultationHours}</dd>
+                    </div>
+                  </div>
+                </dl>
+
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-slate-800">
+                    Clinic & Telehealth Schedule
+                  </div>
+                  <div className="space-y-2">
+                    {doctor.weeklySchedule.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="px-3 py-2 rounded-xl bg-white border border-indigo-100 text-xs flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900">{item.days}</div>
+                          <div className="text-slate-500 truncate">{item.location}</div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                            item.mode === 'Telehealth'
+                              ? 'bg-violet-50 text-violet-700'
+                              : 'bg-teal-50 text-teal-700'
+                          }`}
+                        >
+                          {item.mode}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {activeBranchInfo && (
+                  <div className="pt-2 border-t border-indigo-100/80 space-y-2 text-xs">
+                    <div className="flex items-start gap-1.5 text-slate-600">
+                      <MapPin className="w-3.5 h-3.5 text-teal-600 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{activeBranchInfo.address}</span>
+                    </div>
+                    <a
+                      href={getDirectionsUrl(
+                        activeBranchInfo.address,
+                        activeBranchInfo.lat,
+                        activeBranchInfo.lng
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:underline"
+                    >
+                      <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
+                      Get Clinic Directions
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                  </div>
+                )}
+              </aside>
+            )}
+
+            <div className={step !== 'confirmed' ? 'lg:col-span-7 p-5 sm:p-6 space-y-6' : 'space-y-6'}>
+              {submitError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-800"
+                >
               <AlertCircle
                 className="w-4 h-4 shrink-0 mt-0.5 text-rose-600"
                 aria-hidden="true"
@@ -680,6 +764,22 @@ export function BookingModal({
                   </button>
                 </div>
               </div>
+
+              {selectedMode === 'In-Clinic' && branchOptions.length === 1 && (
+                <div className="p-3 rounded-xl border border-teal-200 bg-teal-50/60 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-teal-800 uppercase tracking-wider">
+                      Selected Hospital
+                    </div>
+                    <div className="text-xs font-bold text-slate-900 truncate">
+                      {selectedBranch}
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-semibold text-teal-800 tabular-nums shrink-0">
+                    {formatDistanceLabel(activeBranchDistance)}
+                  </span>
+                </div>
+              )}
 
               {selectedMode === 'In-Clinic' && branchOptions.length > 1 && (
                 <div className="space-y-2">
@@ -1309,10 +1409,47 @@ export function BookingModal({
                     <div className="font-medium text-slate-900 mt-0.5">
                       {confirmedAppointment.mode === 'In-Clinic'
                         ? activeBranchInfo?.address ?? confirmedAppointment.branch
-                        : 'Virtual Video Room (ready below)'}
+                        : 'Virtual Video Consultation Room'}
                     </div>
                   </div>
                 </div>
+
+                {confirmedAppointment.mode === 'Telehealth' && (
+                  <div className="px-4 py-3 bg-violet-50/70 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-semibold text-violet-800 uppercase tracking-wider block">
+                        Virtual Meeting Link
+                      </span>
+                      <span className="font-mono text-xs font-semibold text-violet-950 truncate block">
+                        {getVirtualMeetingLink(confirmedAppointment.referenceId)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = getVirtualMeetingLink(
+                          confirmedAppointment.referenceId
+                        );
+                        void navigator.clipboard?.writeText(url);
+                        setCopiedMeetingLink(true);
+                        window.setTimeout(() => setCopiedMeetingLink(false), 1800);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-violet-800 bg-white border border-violet-200 hover:bg-violet-100 rounded-lg transition-colors shrink-0"
+                    >
+                      {copiedMeetingLink ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                          Copy Link
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
 
                 <div className="px-4 py-3.5 bg-slate-50/70 flex flex-wrap items-center gap-2.5">
                   {confirmedAppointment.mode === 'Telehealth' ? (
@@ -1350,12 +1487,12 @@ export function BookingModal({
                     type="button"
                     onClick={() =>
                       downloadICSReminder({
-                        title: `Meridian Health: ${doctor.name} (${confirmedAppointment.mode})`,
+                        title: `MediConnect: ${doctor.name} (${confirmedAppointment.mode})`,
                         description: `Ref: ${confirmedAppointment.referenceId} | Token: ${confirmedAppointment.tokenNumber} | Reason: ${confirmedAppointment.reason}`,
                         location:
                           confirmedAppointment.mode === 'In-Clinic'
                             ? activeBranchInfo?.address ?? confirmedAppointment.branch
-                            : 'Online Telehealth Video Room',
+                            : getVirtualMeetingLink(confirmedAppointment.referenceId),
                         dateISO: confirmedAppointment.date,
                         time12h: confirmedAppointment.time,
                       })
@@ -1409,6 +1546,8 @@ export function BookingModal({
               </div>
             </div>
           )}
+            </div>
+          </div>
         </div>
 
         {/* Modal Footer Navigation */}

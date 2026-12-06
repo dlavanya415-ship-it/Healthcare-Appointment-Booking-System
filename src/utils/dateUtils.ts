@@ -193,8 +193,12 @@ export function isValidPhone(phone: string): boolean {
 }
 
 export function generateReferenceId(): string {
-  const num = Math.floor(100000 + Math.random() * 900000);
-  return `MH-${num}`;
+  const num = Math.floor(10000 + Math.random() * 90000);
+  return `MC-${num}`;
+}
+
+export function getVirtualMeetingLink(referenceId: string): string {
+  return `https://meet.mediconnect.health/room/${referenceId}`;
 }
 
 export function generateTokenNumber(mode: 'In-Clinic' | 'Telehealth'): string {
@@ -261,7 +265,7 @@ export function downloadICSReminder(params: {
   const ics = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Meridian Health//Appointment//EN',
+    'PRODID:-//MediConnect//Appointment//EN',
     'BEGIN:VEVENT',
     `DTSTART:${fmt(start)}`,
     `DTEND:${fmt(end)}`,
@@ -276,7 +280,7 @@ export function downloadICSReminder(params: {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `meridian-health-${params.dateISO}.ics`;
+  link.download = `mediconnect-${params.dateISO}.ics`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
