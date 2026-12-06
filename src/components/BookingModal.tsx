@@ -157,6 +157,13 @@ export function BookingModal({
     useState<Appointment | null>(null);
   const [copiedMeetingLink, setCopiedMeetingLink] = useState(false);
 
+  const getAllSlotsForDateRef = useMemo(() => ({ current: getAllSlotsForDate }), []);
+  getAllSlotsForDateRef.current = getAllSlotsForDate;
+  const getBranchInfoRef = useMemo(() => ({ current: getBranchInfo }), []);
+  getBranchInfoRef.current = getBranchInfo;
+  const isSlotAvailableRef = useMemo(() => ({ current: isSlotAvailable }), []);
+  isSlotAvailableRef.current = isSlotAvailable;
+
   useEffect(() => {
     if (!isOpen || !doctor) return;
 
@@ -190,7 +197,7 @@ export function BookingModal({
         : doctor.modes[0];
     setSelectedMode(defaultMode);
     const preselectedBranchInfo = preselectedBranch
-      ? getBranchInfo(preselectedBranch)
+      ? getBranchInfoRef.current(preselectedBranch)
       : undefined;
     const matchesHospitalId = preselectedBranchInfo
       ? doctor.hospitalIds.includes(preselectedBranchInfo.id) ||
@@ -211,9 +218,9 @@ export function BookingModal({
       setSelectedTime(preselectedSlot.time);
     } else {
       const firstOpenDay = days.find((d) => {
-        const all = getAllSlotsForDate(doctor.id, d.iso);
+        const all = getAllSlotsForDateRef.current(doctor.id, d.iso);
         return all.some((t) =>
-          isSlotAvailable(doctor.id, d.iso, t, undefined, defaultMode)
+          isSlotAvailableRef.current(doctor.id, d.iso, t, undefined, defaultMode)
         );
       });
       setSelectedDate(firstOpenDay ? firstOpenDay.iso : days[0].iso);
@@ -232,9 +239,9 @@ export function BookingModal({
     preselectedBranch,
     rescheduleTarget,
     days,
-    getAllSlotsForDate,
-    getBranchInfo,
-    isSlotAvailable,
+    getAllSlotsForDateRef,
+    getBranchInfoRef,
+    isSlotAvailableRef,
   ]);
 
   useEffect(() => {
